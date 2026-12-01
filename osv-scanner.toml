@@ -36,3 +36,11 @@ id = "GHSA-3g3m-2fjr-6pw4"
 # Drop this entry once jest and cacache move to glob >= 14.0.2.
 ignoreUntil = 2027-02-18
 reason = "glob fix needs major 14, not yet accepted by jest 30 or node-gyp's cacache; used only by test tools and, in a production install, by node-gyp at install time; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-qxr8-q827-836c"
+# glob ignore patterns without the brace limit. Fixed only in glob 14, a new
+# major. The patterns come from our own tools. Reached only via
+# node-gyp > make-fetch-happen > cacache (jest 30 has glob 10, not affected).
+ignoreUntil = 2027-02-18
+reason = "glob fix needs major 14, not yet accepted by node-gyp's cacache; used only by node-gyp at install time, never loaded at runtime."
