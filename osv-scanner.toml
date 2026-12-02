@@ -21,12 +21,14 @@ reason = "minimatch fix needs major 11, not yet accepted by nodemon/glob; used o
 
 [[IgnoredVulns]]
 id = "GHSA-3g3m-2fjr-6pw4"
-# glob AbortSignal cancellation bypass. Fixed only in glob 14, a new major.
-# Reached via jest 30 (@jest/reporters, jest-config, jest-runtime) and
-# node-gyp > make-fetch-happen > cacache. We never pass an AbortSignal to glob.
-# Drop this entry once jest and cacache move to glob >= 14.0.2.
+# glob AbortSignal cancellation bypass. Fixed in glob 13.0.7 and 14.0.2.
+# node-gyp's cacache has glob 13.0.7 now. What is left is glob 10.5.0 (the
+# last 10.x, no fix) via jest 30 > babel-plugin-istanbul > test-exclude 7;
+# test-exclude 8 has glob 13, but babel-plugin-istanbul (also 8.0.0) asks for
+# ^7. We never pass an AbortSignal to glob. Drop this entry once
+# babel-plugin-istanbul moves to test-exclude 8.
 ignoreUntil = 2027-02-18
-reason = "glob fix needs major 14, not yet accepted by jest 30 or node-gyp's cacache; used only by test tools and, in a production install, by node-gyp at install time; never loaded at runtime."
+reason = "glob 10 has no fix (fixed in 13.0.7 and 14.0.2); used only by jest's coverage (test-exclude 7 via babel-plugin-istanbul), never loaded at runtime."
 
 [[IgnoredVulns]]
 id = "GHSA-qxr8-q827-836c"
