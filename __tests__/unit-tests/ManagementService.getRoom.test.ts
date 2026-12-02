@@ -38,8 +38,9 @@ import Room from '../../src/Room';
 import { Peer } from '../../src/Peer';
 
 const TENANT = 7;
-const participant = { id: 3, name: 'participant', permissions: [ { id: 1, name: 'SEND_CHAT' } ] };
-const presenter = { id: 4, name: 'presenter', permissions: [ { id: 2, name: 'SHARE_SCREEN' } ] };
+// Role ids as getRoom hands them out: strings, whatever the management server's database.
+const participant = { id: '3', name: 'participant', permissions: [ { id: '1', name: 'SEND_CHAT' } ] };
+const presenter = { id: '4', name: 'presenter', permissions: [ { id: '2', name: 'SHARE_SCREEN' } ] };
 
 const closeAfter: Array<{ closed: boolean; close: () => void }> = [];
 

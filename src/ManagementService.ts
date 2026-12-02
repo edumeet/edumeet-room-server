@@ -45,6 +45,7 @@ import {
 } from './common/authorization';
 import { safePromise } from './common/safePromise';
 import { MeetingTokenLookup, asTokenWindow } from './common/meetingToken';
+import { withStringIds } from './common/managedIds';
 
 const config = getConfig();
 const logger = new Logger('ManagementService');
@@ -151,18 +152,20 @@ export default class ManagementService {
 		this.#tenantFQDNsService = this.#client.service('tenantFQDNs');
 		this.#tenantsService = this.#client.service('tenants');
 
-		this.#roomsService = this.#client.service('rooms');
-		this.#roomOwnersService = this.#client.service('roomOwners');
-		this.#roomUserRolesService = this.#client.service('roomUserRoles');
-		this.#roomGroupRolesService = this.#client.service('roomGroupRoles');
-		this.#defaultsService = this.#client.service('defaults');
+		// Ids of rooms, owners, roles and groups in string form whatever the management server's
+		// database (see managedIds.ts). Not for the bot services: their credentialId is a number.
+		this.#roomsService = withStringIds(this.#client.service('rooms'));
+		this.#roomOwnersService = withStringIds(this.#client.service('roomOwners'));
+		this.#roomUserRolesService = withStringIds(this.#client.service('roomUserRoles'));
+		this.#roomGroupRolesService = withStringIds(this.#client.service('roomGroupRoles'));
+		this.#defaultsService = withStringIds(this.#client.service('defaults'));
 
-		this.#usersService = this.#client.service('users');
-		this.#groupsService = this.#client.service('groups');
-		this.#groupUsersService = this.#client.service('groupUsers');
+		this.#usersService = withStringIds(this.#client.service('users'));
+		this.#groupsService = withStringIds(this.#client.service('groups'));
+		this.#groupUsersService = withStringIds(this.#client.service('groupUsers'));
 
-		this.#rolesService = this.#client.service('roles');
-		this.#rolePermissionsService = this.#client.service('rolePermissions');
+		this.#rolesService = withStringIds(this.#client.service('roles'));
+		this.#rolePermissionsService = withStringIds(this.#client.service('rolePermissions'));
 
 		this.#meetingsService = this.#client.service('meetings');
 		this.#meetingActivityService = this.#client.service('meeting-activity');
