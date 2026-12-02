@@ -1,49 +1,38 @@
 # Advisories ignored by OSV-Scanner. Every entry must say why it does not
 # affect the server and carry an ignoreUntil date so it gets re-checked.
 #
-# The running server never loads glob or minimatch. A production install does
-# contain them, but only as build tools: Yarn adds node-gyp to compile the
-# native addons bufferutil and utf-8-validate, and node-gyp brings glob (via
-# make-fetch-happen > cacache) with its minimatch. They run only at install
-# time, with node-gyp's own patterns. All other users are test and dev tools
-# (jest, nodemon), which only match patterns from our own config and source
-# tree, never input from clients.
+# The running server never loads glob or minimatch. They come only from test and
+# dev tools (jest, nodemon), which are in the image too but only match patterns
+# from our own config and source tree, never input from clients. node-gyp no
+# longer brings them: node-gyp 13 fetches with undici instead of
+# make-fetch-happen.
 
 [[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
 # minimatch DoS via globparts amplification. Fixed only in minimatch 11, a new
-# major that nodemon 3 and glob 10/13 do not accept yet (glob 10 via jest
-# 30, glob 13 via node-gyp's cacache). eslint and typescript-eslint use
-# minimatch 11 now.
+# major that nodemon 3 and glob 10 (via jest 30) do not accept yet. eslint and
+# typescript-eslint use minimatch 11 now.
 # Drop this entry once they move to minimatch >= 11.0.1.
 ignoreUntil = 2027-02-18
-reason = "minimatch fix needs major 11, not yet accepted by nodemon/glob; used only by dev tools matching our own patterns and, in a production install, by node-gyp's glob at install time; never loaded at runtime."
+reason = "minimatch fix needs major 11, not yet accepted by nodemon or jest's glob 10; used only by dev and test tools matching our own patterns; never loaded at runtime."
 
 [[IgnoredVulns]]
 id = "GHSA-3g3m-2fjr-6pw4"
 # glob AbortSignal cancellation bypass. Fixed in glob 13.0.7 and 14.0.2.
-# node-gyp's cacache has glob 13.0.7 now. What is left is glob 10.5.0 (the
-# last 10.x, no fix) via jest 30 > babel-plugin-istanbul > test-exclude 7;
-# test-exclude 8 has glob 13, but babel-plugin-istanbul (also 8.0.0) asks for
-# ^7. We never pass an AbortSignal to glob. Drop this entry once
-# babel-plugin-istanbul moves to test-exclude 8.
+# What is left is glob 10.5.0 (the last 10.x, no fix) via jest 30 >
+# babel-plugin-istanbul > test-exclude 7; test-exclude 8 has glob 13, but
+# babel-plugin-istanbul (also 8.0.0) asks for ^7. We never pass an
+# AbortSignal to glob. Drop this entry once babel-plugin-istanbul moves to
+# test-exclude 8.
 ignoreUntil = 2027-02-18
 reason = "glob 10 has no fix (fixed in 13.0.7 and 14.0.2); used only by jest's coverage (test-exclude 7 via babel-plugin-istanbul), never loaded at runtime."
-
-[[IgnoredVulns]]
-id = "GHSA-qxr8-q827-836c"
-# glob ignore patterns without the brace limit. Fixed only in glob 14, a new
-# major. The patterns come from our own tools. Reached only via
-# node-gyp > make-fetch-happen > cacache (jest 30 has glob 10, not affected).
-ignoreUntil = 2027-02-18
-reason = "glob fix needs major 14, not yet accepted by node-gyp's cacache; used only by node-gyp at install time, never loaded at runtime."
 
 [[IgnoredVulns]]
 id = "GHSA-c859-jr93-m5j4"
 # minimatch.escape() output matches more or less than the literal input. Fixed
 # only in minimatch 11.0.8. Same users as GHSA-g3hv above.
 ignoreUntil = 2027-03-02
-reason = "minimatch fix needs major 11, not yet accepted by nodemon/glob; used only by dev tools matching our own patterns and, in a production install, by node-gyp's glob at install time; never loaded at runtime."
+reason = "minimatch fix needs major 11, not yet accepted by nodemon or jest's glob 10; used only by dev and test tools matching our own patterns; never loaded at runtime."
 
 # node-tar advisories fixed only in tar 8. tar 8 is a new API (no callbacks or
 # Node streams); node-gyp (also 13.1.0) asks for tar ^7.5.7 and mediasoup
