@@ -1,32 +1,23 @@
 # Advisories ignored by OSV-Scanner. Every entry must say why it does not
 # affect the server and carry an ignoreUntil date so it gets re-checked.
 #
-# The running server never loads glob, minimatch or picomatch. A production
-# install does contain them, but only as build tools: Yarn adds node-gyp to
-# compile the native addons bufferutil and utf-8-validate, and node-gyp brings
-# glob (via make-fetch-happen > cacache) with its minimatch, and picomatch (via
-# tinyglobby). They run only at install time, with node-gyp's own patterns. All
-# other users are build, test and lint tools (jest, eslint, typescript-eslint,
-# nodemon), which only match patterns from our own config and source tree,
-# never input from clients.
-
-[[IgnoredVulns]]
-id = "GHSA-fc5q-39xc-vjpf"
-# picomatch ReDoS via single-branch repeated extglobs. No patched version
-# exists (last_affected 4.0.7, which is the latest release).
-# Reached via nodemon > chokidar@3 > anymatch/readdirp, jest-haste-map,
-# jest-util, jest-message-util, and typescript-eslint/node-gyp > tinyglobby.
-# The runtime chokidar@5 dependency does not use picomatch.
-ignoreUntil = 2027-02-18
-reason = "picomatch has no fixed release; used only by dev tools (jest, nodemon, typescript-eslint) matching our own patterns and, in a production install, by node-gyp at install time; never loaded at runtime."
+# The running server never loads glob or minimatch. A production install does
+# contain them, but only as build tools: Yarn adds node-gyp to compile the
+# native addons bufferutil and utf-8-validate, and node-gyp brings glob (via
+# make-fetch-happen > cacache) with its minimatch. They run only at install
+# time, with node-gyp's own patterns. All other users are test and dev tools
+# (jest, nodemon), which only match patterns from our own config and source
+# tree, never input from clients.
 
 [[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
 # minimatch DoS via globparts amplification. Fixed only in minimatch 11, a new
-# major that eslint 10, typescript-eslint 8, nodemon 3 and glob 10/13 do not
-# accept yet. Drop this entry once they move to minimatch >= 11.0.1.
+# major that nodemon 3 and glob 10/13 do not accept yet (glob 10 via jest
+# 30, glob 13 via node-gyp's cacache). eslint and typescript-eslint use
+# minimatch 11 now.
+# Drop this entry once they move to minimatch >= 11.0.1.
 ignoreUntil = 2027-02-18
-reason = "minimatch fix needs major 11, not yet accepted by eslint/typescript-eslint/nodemon/glob; used only by dev tools matching our own patterns and, in a production install, by node-gyp's glob at install time; never loaded at runtime."
+reason = "minimatch fix needs major 11, not yet accepted by nodemon/glob; used only by dev tools matching our own patterns and, in a production install, by node-gyp's glob at install time; never loaded at runtime."
 
 [[IgnoredVulns]]
 id = "GHSA-3g3m-2fjr-6pw4"
@@ -44,3 +35,111 @@ id = "GHSA-qxr8-q827-836c"
 # node-gyp > make-fetch-happen > cacache (jest 30 has glob 10, not affected).
 ignoreUntil = 2027-02-18
 reason = "glob fix needs major 14, not yet accepted by node-gyp's cacache; used only by node-gyp at install time, never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+# minimatch.escape() output matches more or less than the literal input. Fixed
+# only in minimatch 11.0.8. Same users as GHSA-g3hv above.
+ignoreUntil = 2027-03-02
+reason = "minimatch fix needs major 11, not yet accepted by nodemon/glob; used only by dev tools matching our own patterns and, in a production install, by node-gyp's glob at install time; never loaded at runtime."
+
+# node-tar advisories fixed only in tar 8. tar 8 is a new API (no callbacks or
+# Node streams); node-gyp (also 13.1.0) asks for tar ^7.5.7 and mediasoup
+# (also 3.32.2) for ^7.5.22. Both use tar only at install time, with default
+# async extraction:
+#   * node-gyp lib/install.js unpacks the Node.js headers tarball, downloaded
+#     over HTTPS from nodejs.org, when a native addon is built from source
+#     (bufferutil and utf-8-validate ship linux-x64 prebuilds).
+#   * mediasoup's postinstall (npm-scripts.mjs) unpacks the prebuilt
+#     mediasoup-worker from its GitHub release over HTTPS and then runs it.
+# An archive crafted for these bugs would have to come from nodejs.org or
+# mediasoup's GitHub release, whose content is compiled or executed anyway.
+# A bad archive can hang or fail the install, which is visible. tar is in the
+# image but the running server never loads it. GHSA-72fp (Node < 22.15) and
+# GHSA-25mm (sync streams) do not apply at all.
+# Re-check when node-gyp and mediasoup move to tar 8.
+
+[[IgnoredVulns]]
+id = "GHSA-25mm-r35j-6hgm"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-3wwj-8j6r-q339"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-4pf9-5fpx-xmr6"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-6wwr-g865-f46r"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-72fp-85cc-g945"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-7c32-79xj-j3jp"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-98v3-7xjr-fg83"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-ffhw-4r4q-5cwv"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-gvrf-jx37-rjv5"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-hqgx-p3r3-2cfg"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-jmj2-9c5q-vw73"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-mhqm-9wj8-w7r4"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-mpg7-vg3p-wc3m"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-p96f-8xj2-g85p"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-qv2w-fc3h-pm27"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-rgjp-p5j7-w36x"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-wpwg-r92p-fjjh"
+ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
