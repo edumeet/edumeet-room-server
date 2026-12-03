@@ -45,7 +45,8 @@ import {
 } from './common/authorization';
 import { safePromise } from './common/safePromise';
 import { MeetingTokenLookup, asTokenWindow } from './common/meetingToken';
-import { withStringIds } from './common/managedIds';
+import { stringIds, withNormalizedData, withStringIds } from './common/managedIds';
+import { roomBooleans } from './common/managedBooleans';
 
 const config = getConfig();
 const logger = new Logger('ManagementService');
@@ -154,7 +155,8 @@ export default class ManagementService {
 
 		// Ids of rooms, owners, roles and groups in string form whatever the management server's
 		// database (see managedIds.ts). Not for the bot services: their credentialId is a number.
-		this.#roomsService = withStringIds(this.#client.service('rooms'));
+		// Rooms also get their flags and settings as booleans (see managedBooleans.ts).
+		this.#roomsService = withNormalizedData(this.#client.service('rooms'), (data) => roomBooleans(stringIds(data)));
 		this.#roomOwnersService = withStringIds(this.#client.service('roomOwners'));
 		this.#roomUserRolesService = withStringIds(this.#client.service('roomUserRoles'));
 		this.#roomGroupRolesService = withStringIds(this.#client.service('roomGroupRoles'));
@@ -365,7 +367,7 @@ export default class ManagementService {
 			// otherwise per-room value, else tenant default, else room-server config, else false.
 			room.endToEndEncryption = fdata.endToEndEncryptionLock
 				? Boolean(fdata.endToEndEncryption)
-				: (room.endToEndEncryption ?? fdata.endToEndEncryption ?? config.defaultRoomSettings?.endToEndEncryption ?? false);
+				: Boolean(room.endToEndEncryption ?? fdata.endToEndEncryption ?? config.defaultRoomSettings?.endToEndEncryption);
 		} else {
 			// FALLBACK
 			// get roles with a virt adapter on mgmt side
