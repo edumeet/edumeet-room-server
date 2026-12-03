@@ -802,14 +802,14 @@ export default class ManagementService {
 			.on('created', (roomOwner: ManagedRoomOwner) => {
 				logger.debug('roomOwnersService "created" event [roomId: %s]', roomOwner.id);
 
-				const room = this.#managedRooms.get(roomOwner.roomId);
+				const room = this.#managedRooms.get(String(roomOwner.roomId));
 
 				if (room) addRoomOwner(room, roomOwner);
 			})
 			.on('removed', (roomOwner: ManagedRoomOwner) => {
 				logger.debug('roomOwnersService "removed" event [roomId: %s]', roomOwner.id);
 
-				const room = this.#managedRooms.get(roomOwner.roomId);
+				const room = this.#managedRooms.get(String(roomOwner.roomId));
 
 				if (room) removeRoomOwner(room, roomOwner);
 			});
@@ -821,14 +821,14 @@ export default class ManagementService {
 			.on('created', (roomUserRole: ManagedUserRole) => {
 				logger.debug('roomUserRolesService "created" event [roomId: %s]', roomUserRole.id);
 
-				const room = this.#managedRooms.get(roomUserRole.roomId);
+				const room = this.#managedRooms.get(String(roomUserRole.roomId));
 
 				if (room) addRoomUserRole(room, roomUserRole);
 			})
 			.on('removed', (roomUserRole: ManagedUserRole) => {
 				logger.debug('roomUserRolesService "removed" event [roomId: %s]', roomUserRole.id);
 
-				const room = this.#managedRooms.get(roomUserRole.roomId);
+				const room = this.#managedRooms.get(String(roomUserRole.roomId));
 
 				if (room) removeRoomUserRole(room, roomUserRole);
 			});
@@ -840,14 +840,14 @@ export default class ManagementService {
 			.on('created', (roomGroupRole: ManagedGroupRole) => {
 				logger.debug('roomGroupRolesService "created" event [roomId: %s]', roomGroupRole.id);
 
-				const room = this.#managedRooms.get(roomGroupRole.roomId);
+				const room = this.#managedRooms.get(String(roomGroupRole.roomId));
 
 				if (room) addRoomGroupRole(room, roomGroupRole);
 			})
 			.on('removed', (roomGroupRole: ManagedGroupRole) => {
 				logger.debug('roomGroupRolesService "removed" event [roomId: %s]', roomGroupRole.id);
 
-				const room = this.#managedRooms.get(roomGroupRole.roomId);
+				const room = this.#managedRooms.get(String(roomGroupRole.roomId));
 
 				if (room) removeRoomGroupRole(room, roomGroupRole);
 			});

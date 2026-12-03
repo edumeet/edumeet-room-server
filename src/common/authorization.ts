@@ -123,6 +123,13 @@ export const lobbyPermissions = (room: Room): string[] => {
 	return room.disableUnmanaged ? permissions.filter((p) => p !== Permission.BYPASS_ROOM_LOCK) : permissions;
 };
 
+/**
+ * Is this the same id? The management server returns ids as text on PostgreSQL and as numbers
+ * on MySQL/MariaDB, and the token's `sub` is always text. A missing id is nobody's.
+ */
+export const isSameId = (a: unknown, b: unknown): boolean =>
+	a !== undefined && a !== null && b !== undefined && b !== null && String(a) === String(b);
+
 export const updatePeerPermissions = (room: Room, peer: Peer, inLobby = false, isReconnect = false): void => {
 	if (peer.headless) {
 		peer.permissions = [ ...(peer.botVerified ? botProfile.verifiedPermissions : botProfile.permissions) ];
@@ -138,7 +145,7 @@ export const updatePeerPermissions = (room: Room, peer: Peer, inLobby = false, i
 	if (room.managedId) { // managed rooms
 		logger.debug({ roomManagedId: room.managedId }, 'Is managed room');
 
-		if (room.owners.find((o) => o.userId === peer.managedId)) { // Owner gets everything
+		if (room.owners.find((o) => isSameId(o.userId, peer.managedId))) { // Owner gets everything
 			peer.permissions = allPermissions;
 
 			shouldPromote = inLobby;
@@ -151,12 +158,12 @@ export const updatePeerPermissions = (room: Room, peer: Peer, inLobby = false, i
 
 			// Find the user roles the peer has, and get the roles for those user roles
 			const userPermissions = room.userRoles
-				.filter((ur) => ur.userId === peer.managedId)
+				.filter((ur) => isSameId(ur.userId, peer.managedId))
 				.map((ur) => ur.role.permissions.map((p) => p.name))
 				.flat();
 			// Find the groups the peer is in, and get the roles for those groups
 			const groupPermissions = room.groupRoles
-				.filter((gr) => peer.groupIds.includes(gr.groupId))
+				.filter((gr) => peer.groupIds.some((id) => isSameId(id, gr.groupId)))
 				.map((gr) => gr.role.permissions.map((p) => p.name))
 				.flat();
 
@@ -321,39 +328,39 @@ export const addRoomOwner = (room: Room, roomOwner: ManagedRoomOwner): void => {
 	room.owners.push(roomOwner);
 
 	// Every session of the user in the room is recomputed.
-	room.getPeersByManagedId(roomOwner.userId).forEach((peer) => updatePeerPermissions(room, peer));
+	room.getPeersByManagedId(String(roomOwner.userId)).forEach((peer) => updatePeerPermissions(room, peer));
 };
 
 export const removeRoomOwner = (room: Room, roomOwner: ManagedRoomOwner): void => {
 	room.permissionsRevision++;
 
-	room.owners = room.owners.filter((o) => o.id !== roomOwner.id);
+	room.owners = room.owners.filter((o) => !isSameId(o.id, roomOwner.id));
 
 	// Every session of the user in the room is recomputed.
-	room.getPeersByManagedId(roomOwner.userId).forEach((peer) => updatePeerPermissions(room, peer));
+	room.getPeersByManagedId(String(roomOwner.userId)).forEach((peer) => updatePeerPermissions(room, peer));
 };
 
 export const addRoomUserRole = (room: Room, roomUserRole: ManagedUserRole): void => {
 	room.userRoles.push(roomUserRole);
 
 	// Every session of the user in the room is recomputed.
-	room.getPeersByManagedId(roomUserRole.userId).forEach((peer) => updatePeerPermissions(room, peer));
+	room.getPeersByManagedId(String(roomUserRole.userId)).forEach((peer) => updatePeerPermissions(room, peer));
 };
 
 export const removeRoomUserRole = (room: Room, roomUserRole: ManagedUserRole): void => {
 	room.permissionsRevision++;
 
-	room.userRoles = room.userRoles.filter((ur) => ur.id !== roomUserRole.id);
+	room.userRoles = room.userRoles.filter((ur) => !isSameId(ur.id, roomUserRole.id));
 
 	// Every session of the user in the room is recomputed.
-	room.getPeersByManagedId(roomUserRole.userId).forEach((peer) => updatePeerPermissions(room, peer));
+	room.getPeersByManagedId(String(roomUserRole.userId)).forEach((peer) => updatePeerPermissions(room, peer));
 };
 
 export const addRoomGroupRole = (room: Room, roomGroupRole: ManagedGroupRole): void => {
 	room.groupRoles.push(roomGroupRole);
 
 	// Check if the peer is already in the room, if so, notify it
-	const peers = room.getPeersByGroupId(roomGroupRole.groupId);
+	const peers = room.getPeersByGroupId(String(roomGroupRole.groupId));
 
 	peers.forEach((peer) => updatePeerPermissions(room, peer));
 };
@@ -361,10 +368,10 @@ export const addRoomGroupRole = (room: Room, roomGroupRole: ManagedGroupRole): v
 export const removeRoomGroupRole = (room: Room, roomGroupRole: ManagedGroupRole): void => {
 	room.permissionsRevision++;
 
-	room.groupRoles = room.groupRoles.filter((gr) => gr.id !== roomGroupRole.id);
+	room.groupRoles = room.groupRoles.filter((gr) => !isSameId(gr.id, roomGroupRole.id));
 
 	// Check if the peer is already in the room, if so, notify it
-	const peers = room.getPeersByGroupId(roomGroupRole.groupId);
+	const peers = room.getPeersByGroupId(String(roomGroupRole.groupId));
 
 	peers.forEach((peer) => updatePeerPermissions(room, peer));
 };
@@ -372,24 +379,24 @@ export const removeRoomGroupRole = (room: Room, roomGroupRole: ManagedGroupRole)
 export const removeGroup = (room: Room, group: ManagedGroup): void => {
 	room.permissionsRevision++;
 
-	room.groupRoles = room.groupRoles.filter((gr) => gr.groupId !== String(group.id));
+	room.groupRoles = room.groupRoles.filter((gr) => !isSameId(gr.groupId, group.id));
 
 	// Check if the peer is already in the room, if so, notify it
 	const peers = room.getPeersByGroupId(String(group.id));
 
 	for (const peer of peers) {
-		peer.groupIds = peer.groupIds.filter((id) => id !== String(group.id));
+		peer.groupIds = peer.groupIds.filter((id) => !isSameId(id, group.id));
 
 		updatePeerPermissions(room, peer);
 	}
 };
 
 export const addGroupUser = (room: Room, groupUser: ManagedGroupUser): void => {
-	if (!room.groupRoles.some((gr) => gr.groupId === groupUser.groupId)) return;
+	if (!room.groupRoles.some((gr) => isSameId(gr.groupId, groupUser.groupId))) return;
 
 	// Every session of the user in the room.
-	for (const peer of room.getPeersByManagedId(groupUser.userId)) {
-		peer.groupIds.push(groupUser.groupId);
+	for (const peer of room.getPeersByManagedId(String(groupUser.userId))) {
+		peer.groupIds.push(String(groupUser.groupId));
 		updatePeerPermissions(room, peer);
 	}
 };
@@ -397,11 +404,11 @@ export const addGroupUser = (room: Room, groupUser: ManagedGroupUser): void => {
 export const removeGroupUser = (room: Room, groupUser: ManagedGroupUser): void => {
 	room.permissionsRevision++;
 
-	if (!room.groupRoles.some((gr) => gr.groupId === groupUser.groupId)) return;
+	if (!room.groupRoles.some((gr) => isSameId(gr.groupId, groupUser.groupId))) return;
 
 	// Every session of the user in the room.
-	for (const peer of room.getPeersByManagedId(groupUser.userId)) {
-		peer.groupIds = peer.groupIds.filter((id) => id !== groupUser.groupId);
+	for (const peer of room.getPeersByManagedId(String(groupUser.userId))) {
+		peer.groupIds = peer.groupIds.filter((id) => !isSameId(id, groupUser.groupId));
 		updatePeerPermissions(room, peer);
 	}
 };
@@ -413,8 +420,8 @@ export const removeGroupUser = (room: Room, groupUser: ManagedGroupUser): void =
  */
 export const removeUser = (room: Room, user: { id: number | string }): void => {
 	const userId = String(user.id);
-	const owners = room.owners.filter((o) => String(o.userId) !== userId);
-	const userRoles = room.userRoles.filter((ur) => String(ur.userId) !== userId);
+	const owners = room.owners.filter((o) => !isSameId(o.userId, userId));
+	const userRoles = room.userRoles.filter((ur) => !isSameId(ur.userId, userId));
 
 	if (owners.length === room.owners.length && userRoles.length === room.userRoles.length) return;
 
@@ -427,12 +434,12 @@ export const removeRole = (room: Room, role: ManagedRole): void => {
 	room.permissionsRevision++;
 
 	room.userRoles.forEach((ur) => {
-		if (ur.roleId === String(role.id))
+		if (isSameId(ur.roleId, role.id))
 			removeRoomUserRole(room, ur);
 	});
 
 	room.groupRoles.forEach((gr) => {
-		if (gr.roleId === String(role.id))
+		if (isSameId(gr.roleId, role.id))
 			removeRoomGroupRole(room, gr);
 	});
 
@@ -541,18 +548,18 @@ export const changeDefaultRolePermission = (room: Room, rolePermission: ManagedR
 
 export const addRolePermission = (room: Room, rolePermission: ManagedRolePermission): void => {
 	room.userRoles.forEach((ur) => {
-		if (ur.roleId === rolePermission.roleId) {
+		if (isSameId(ur.roleId, rolePermission.roleId)) {
 			ur.role.permissions.push(rolePermission.permission);
 
-			room.getPeersByManagedId(ur.userId).forEach((peer) => updatePeerPermissions(room, peer));
+			room.getPeersByManagedId(String(ur.userId)).forEach((peer) => updatePeerPermissions(room, peer));
 		}
 	});
 
 	room.groupRoles.forEach((gr) => {
-		if (gr.roleId === rolePermission.roleId) {
+		if (isSameId(gr.roleId, rolePermission.roleId)) {
 			gr.role.permissions.push(rolePermission.permission);
 
-			const peers = room.getPeersByGroupId(gr.groupId);
+			const peers = room.getPeersByGroupId(String(gr.groupId));
 
 			peers.forEach((peer) => updatePeerPermissions(room, peer));
 		}
@@ -563,18 +570,18 @@ export const removeRolePermission = (room: Room, rolePermission: ManagedRolePerm
 	room.permissionsRevision++;
 
 	room.userRoles.forEach((ur) => {
-		if (ur.roleId === rolePermission.roleId) {
-			ur.role.permissions = ur.role.permissions.filter((p) => p.id !== rolePermission.permission.id);
+		if (isSameId(ur.roleId, rolePermission.roleId)) {
+			ur.role.permissions = ur.role.permissions.filter((p) => !isSameId(p.id, rolePermission.permission.id));
 
-			room.getPeersByManagedId(ur.userId).forEach((peer) => updatePeerPermissions(room, peer));
+			room.getPeersByManagedId(String(ur.userId)).forEach((peer) => updatePeerPermissions(room, peer));
 		}
 	});
 
 	room.groupRoles.forEach((gr) => {
-		if (gr.roleId === rolePermission.roleId) {
-			gr.role.permissions = gr.role.permissions.filter((p) => p.id !== rolePermission.permission.id);
+		if (isSameId(gr.roleId, rolePermission.roleId)) {
+			gr.role.permissions = gr.role.permissions.filter((p) => !isSameId(p.id, rolePermission.permission.id));
 
-			const peers = room.getPeersByGroupId(gr.groupId);
+			const peers = room.getPeersByGroupId(String(gr.groupId));
 
 			peers.forEach((peer) => updatePeerPermissions(room, peer));
 		}
