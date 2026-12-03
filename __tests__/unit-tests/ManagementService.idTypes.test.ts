@@ -281,6 +281,26 @@ describe.each(databases)('management events with %s', (_name, id) => {
 	});
 });
 
+// The tenant's default for end-to-end encryption, true/false on PostgreSQL and 1/0 on MySQL/MariaDB,
+// reaches an ad-hoc room as a boolean: ServerManager applies it only if it is one.
+describe.each([ [ 'PostgreSQL', true, false ], [ 'MySQL/MariaDB', 1, 0 ] ])('an ad-hoc room with the defaults from %s', (_name, on, off) => {
+	test.each([
+		[ 'on', on, off, true ],
+		[ 'off', off, off, false ],
+		[ 'empty', null, off, false ],
+		[ 'on and locked', on, on, true ],
+		[ 'off and locked', off, on, false ]
+	])('gets end-to-end encryption %s as a boolean', async (_case, value, lock, expected) => {
+		const { managementService } = setup();
+
+		mockServices.defaults.find.mockResolvedValueOnce({ total: 1, data: [ { id: 1, tenantId: 1, endToEndEncryption: value, endToEndEncryptionLock: lock } ] });
+
+		const managed = await managementService.getRoom('ad-hoc', 1);
+
+		expect(managed?.endToEndEncryption).toBe(expected);
+	});
+});
+
 describe('bot services keep their number ids', () => {
 	// ServerManager hands the verdict's credentialId to BotJobs, which compares it with the
 	// providers' credentialId as a number.

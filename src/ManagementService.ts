@@ -398,7 +398,7 @@ export default class ManagementService {
 				// E2EE for unmanaged rooms: tenant default (lock forces it), else room-server config, else false
 				endToEndEncryption: fdata.endToEndEncryptionLock
 					? Boolean(fdata.endToEndEncryption)
-					: (fdata.endToEndEncryption ?? Boolean(config.defaultRoomSettings?.endToEndEncryption)),
+					: Boolean(fdata.endToEndEncryption ?? config.defaultRoomSettings?.endToEndEncryption),
 				logo: fdata.logo || '',
 				background: fdata.background || ''
 			};
