@@ -301,6 +301,78 @@ describe.each([ [ 'PostgreSQL', true, false ], [ 'MySQL/MariaDB', 1, 0 ] ])('an 
 	});
 });
 
+// A managed room's flags and settings, true/false on PostgreSQL and 1/0 on MySQL/MariaDB, reach
+// the room and the client as booleans: the client shows features with `flag && ...`.
+describe.each([ [ 'PostgreSQL', true, false ], [ 'MySQL/MariaDB', 1, 0 ] ])('a managed room from %s', (_name, on, off) => {
+	const flags = () => ({
+		locked: on,
+		breakoutsEnabled: off,
+		chatEnabled: off,
+		raiseHandEnabled: on,
+		reactionsEnabled: off,
+		filesharingEnabled: off,
+		localRecordingEnabled: on,
+		meetingsOnly: off,
+		simulcast: on,
+		echoCancellation: off
+	});
+	const expected = {
+		locked: true,
+		breakoutsEnabled: false,
+		chatEnabled: false,
+		raiseHandEnabled: true,
+		reactionsEnabled: false,
+		filesharingEnabled: false,
+		localRecordingEnabled: true,
+		meetingsOnly: false,
+		simulcast: true,
+		echoCancellation: false
+	};
+
+	test('gets its flags and settings from getRoom as booleans, and an unset setting stays unset', async () => {
+		const { managementService } = setup();
+
+		mockServices.rooms.find.mockResolvedValueOnce({ total: 1, data: [ { id: 1, name: 'room', tenantId: 1, ...flags(), noiseSuppression: null } ] });
+
+		const managed = await managementService.getRoom('room', 1);
+
+		for (const [ key, value ] of Object.entries(expected))
+			expect([ key, managed?.[key as keyof typeof managed] ]).toEqual([ key, value ]);
+		expect(managed?.noiseSuppression).toBeNull();
+	});
+
+	test('a patched room gives the live room its flags and settings as booleans', () => {
+		const { room, emit } = setup();
+
+		emit('rooms', 'patched', { id: 1, name: 'room', tenantId: 1, maxActiveVideos: 4, ...flags() });
+
+		const { simulcast, echoCancellation, ...roomFlags } = expected;
+
+		for (const [ key, value ] of Object.entries(roomFlags))
+			expect([ key, room[key] ]).toEqual([ key, value ]);
+		expect(room.settings).toMatchObject({ simulcast, echoCancellation });
+	});
+
+	test.each([
+		[ 'its own on', on, null, off, true ],
+		[ 'its own off over the tenant default on', off, on, off, false ],
+		[ 'unset, with the tenant default on', null, on, off, true ],
+		[ 'unset, with the tenant default off', null, off, off, false ],
+		[ 'unset, with no tenant default', null, null, off, false ],
+		[ 'its own on, with the tenant default off and locked', on, off, on, false ],
+		[ 'its own off, with the tenant default on and locked', off, on, on, true ]
+	])('gets end-to-end encryption as a boolean: %s', async (_case, own, tenant, lock, result) => {
+		const { managementService } = setup();
+
+		mockServices.rooms.find.mockResolvedValueOnce({ total: 1, data: [ { id: 1, name: 'room', tenantId: 1, endToEndEncryption: own } ] });
+		mockServices.defaults.find.mockResolvedValueOnce({ total: 1, data: [ { id: 1, tenantId: 1, endToEndEncryption: tenant, endToEndEncryptionLock: lock } ] });
+
+		const managed = await managementService.getRoom('room', 1);
+
+		expect(managed?.endToEndEncryption).toBe(result);
+	});
+});
+
 describe('bot services keep their number ids', () => {
 	// ServerManager hands the verdict's credentialId to BotJobs, which compares it with the
 	// providers' credentialId as a number.

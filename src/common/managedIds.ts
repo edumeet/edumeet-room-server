@@ -34,21 +34,32 @@ export interface ManagedDataService {
 /* eslint-enable no-unused-vars, @typescript-eslint/no-explicit-any */
 
 /**
- * The service, with ids in string form in what find and get return and in every event a
+ * The service, with normalize applied to what find and get return and to every event a
  * listener receives. Applied where the service is taken from the client, so a listener added
- * later cannot miss it: a removal event with number ids would no longer match an entry loaded
- * with string ids, and a deleted owner or role would keep its rights.
+ * later cannot miss it.
  */
-export const withStringIds = <S extends ManagedDataService>(service: S): S => {
+export const withNormalizedData = <S extends ManagedDataService>(
+	service: S,
+	// eslint-disable-next-line no-unused-vars
+	normalize: (data: unknown) => unknown
+): S => {
 	const wrapped = Object.create(service) as S;
 
-	wrapped.find = async (...args: unknown[]) => stringIds(await service.find(...args));
-	wrapped.get = async (...args: unknown[]) => stringIds(await service.get(...args));
+	wrapped.find = async (...args: unknown[]) => normalize(await service.find(...args));
+	wrapped.get = async (...args: unknown[]) => normalize(await service.get(...args));
 	wrapped.on = (event: string, listener: Listener) => {
-		service.on(event, (data: unknown, ...rest: unknown[]) => listener(stringIds(data), ...rest));
+		service.on(event, (data: unknown, ...rest: unknown[]) => listener(normalize(data), ...rest));
 
 		return wrapped;
 	};
 
 	return wrapped;
 };
+
+/**
+ * The service, with ids in string form in what find and get return and in every event a
+ * listener receives. A removal event with number ids would no longer match an entry loaded
+ * with string ids, and a deleted owner or role would keep its rights.
+ */
+export const withStringIds = <S extends ManagedDataService>(service: S): S =>
+	withNormalizedData(service, stringIds);
