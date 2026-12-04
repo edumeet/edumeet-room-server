@@ -12,6 +12,7 @@
 | managementService | Management service configuration | `object` | ``{	"host": "http://localhost:3030", "jwtPublicKeys": [	"REPLACE_WITH_THE_PUBLIC_KEY_OF_YOUR_MANAGEMENT_SERVER" ] }`` |
 | defaultRoomSettings | Default permissions and feature settings for rooms | `"object"` | |
 | maxBotJobsPerRoom | Maximum simultaneous recording, streaming and transcription jobs per room | integer (1–100) | `10` |
+| botProviderPrivateHosts | Bot provider host names or addresses on the server's own networks (loopback, private, link-local and similar) that the room server may call. Any other provider address there is refused, also when its name resolves to one. List the host as it is written in the provider's `apiUrl` | `array` | ``[]`` |
 | clientMonitoring | Room information sent to media nodes with client samples | `object` | `roomInfo: false`, `obfuscateRoomName: false` |
 | liveReload | Reload Prometheus listener/period settings when `config.json` changes; does not reload the main server | `boolean` | `false` |
 | prometheus | prometheus exporter for rooms | `"object"` | |

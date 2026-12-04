@@ -67,7 +67,8 @@ export const asBotProviders = (found: unknown): BotProvider[] => {
 		const credentialId = Number(row?.credentialId);
 
 		if (jobTypes.length === 0 || !Number.isInteger(credentialId) || credentialId <= 0) continue;
-		if (typeof row.apiUrl !== 'string' || !row.apiUrl.startsWith('https://')) continue;
+		// A query or fragment, even a bare ? or #, would push the room server's own path aside.
+		if (typeof row.apiUrl !== 'string' || !row.apiUrl.startsWith('https://') || /[?#]/.test(row.apiUrl)) continue;
 		// Sent as a bearer token, so only what a header can carry.
 		if (typeof row.apiSecret !== 'string' || !/^[\x21-\x7e]+$/.test(row.apiSecret)) {
 			logger.warn({ credentialId }, 'asBotProviders() a provider without a key that can be sent is left out');

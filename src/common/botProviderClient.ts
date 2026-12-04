@@ -1,5 +1,10 @@
+import https from 'https';
+import { isIP } from 'net';
+import { Readable } from 'stream';
 import { Logger } from 'edumeet-common';
 import { asProviderBotJobs, BotProvider, BotRecipient, BotType } from './botProfile';
+import { getConfig } from '../Config';
+import { bareHost, isOwnNetworkAddress, publicOnlyLookup } from './egress';
 
 const logger = new Logger('botProviderClient');
 
@@ -41,7 +46,7 @@ export class BotProviderError extends Error {
 
 const passing = (status: number): boolean => (status >= 500 && status !== 501 && status !== 505) || status === 408 || status === 429;
 
-const readCapped = async (response: Response): Promise<string> => {
+const readCapped = async (response: ProviderAnswer): Promise<string> => {
 	const reader = response.body?.getReader();
 	const chunks: Uint8Array[] = [];
 	let size = 0;
@@ -67,21 +72,77 @@ const readCapped = async (response: Response): Promise<string> => {
 	return Buffer.concat(chunks).toString('utf8');
 };
 
+// Provider hosts on a private network the operator allows (botProviderPrivateHosts).
+const allowedHost = (host: string): boolean =>
+	(getConfig().botProviderPrivateHosts ?? []).some((allowed) => bareHost(String(allowed)) === host);
+
+export interface ProviderRequest {
+	method: 'POST' | 'DELETE' | 'GET';
+	redirect: 'error';
+	signal: AbortSignal;
+	headers: Headers;
+	body?: string;
+}
+
+export interface ProviderAnswer {
+	status: number;
+	body?: { cancel(): Promise<void>; getReader(): ReadableStreamDefaultReader<Uint8Array> } | null;
+}
+
+/**
+ * The request itself, over https with the lookup that never returns an address of the server's
+ * own networks: the address checked is the address connected to. node:https follows no
+ * redirect. Replaceable for tests.
+ */
+export const providerTransport = {
+	send: (url: URL, init: ProviderRequest): Promise<ProviderAnswer> => new Promise((resolve, reject) => {
+		const host = bareHost(url.hostname);
+		const allowed = allowedHost(host);
+
+		if (!allowed && isIP(host) && isOwnNetworkAddress(host))
+			return reject(Object.assign(new Error(`${host} is a private or local address`), { ownNetwork: true }));
+
+		const request = https.request(url, {
+			method: init.method,
+			// A length like fetch sends, rather than a chunked body.
+			headers: { ...Object.fromEntries(init.headers), ...(init.body !== undefined ? { 'content-length': String(Buffer.byteLength(init.body)) } : {}) },
+			signal: init.signal,
+			lookup: allowed ? undefined : publicOnlyLookup,
+			// No pooled socket: each call is looked up and checked again.
+			agent: false
+		}, (response) => resolve({
+			status: response.statusCode ?? 0,
+			body: Readable.toWeb(response) as unknown as ProviderAnswer['body']
+		}));
+
+		request.on('error', reject);
+		request.end(init.body);
+	})
+};
+
 // The url comes from a tenant admin, so the call is kept on a short lead: https
-// with normal certificate validation, no redirects to follow, a fixed path, a
-// timeout, and a body that is read only where the contract has an answer, and
-// then only up to a limit. What went wrong is logged here and never passed on to
-// the room.
-const call = async (provider: BotProvider, method: 'POST' | 'DELETE' | 'GET', path: string, body?: unknown, read = false): Promise<{ status: number; text?: string }> => {
+// with normal certificate validation, no address of the server's own networks, no
+// redirects to follow, a fixed path built with the URL API, a timeout, and a body
+// that is read only where the contract has an answer, and then only up to a limit.
+// What went wrong is logged here and never passed on to the room.
+const call = async (provider: BotProvider, method: 'POST' | 'DELETE' | 'GET', path: string, body?: unknown, read = false, query?: URLSearchParams): Promise<{ status: number; text?: string }> => {
 	let url: URL;
 
 	try {
-		url = new URL(`${provider.apiUrl.replace(/\/+$/, '')}${path}`);
+		// Tested on the text: URL reads a bare ? or # at the end as empty, and string
+		// concatenation would then put the path behind it.
+		if (/[?#]/.test(provider.apiUrl)) throw new Error('query or fragment');
+
+		url = new URL(provider.apiUrl);
+		if (url.username || url.password) throw new Error('login');
+		url.pathname = `${url.pathname.replace(/\/+$/, '')}${path}`;
+		url.search = query ? query.toString() : '';
 	} catch {
 		throw new BotProviderError('provider url is not valid');
 	}
 
 	if (url.protocol !== 'https:') throw new BotProviderError('provider url is not https');
+	if (url.hash || !url.pathname.endsWith(path)) throw new BotProviderError('provider url is not valid');
 
 	let headers: Headers;
 
@@ -96,7 +157,7 @@ const call = async (provider: BotProvider, method: 'POST' | 'DELETE' | 'GET', pa
 	}
 
 	try {
-		const response = await fetch(url, {
+		const response = await providerTransport.send(url, {
 			method,
 			redirect: 'error',
 			signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
@@ -114,6 +175,9 @@ const call = async (provider: BotProvider, method: 'POST' | 'DELETE' | 'GET', pa
 		if (err instanceof BotProviderError) throw err;
 
 		logger.warn({ err, credentialId: provider.credentialId, method, host: url.host }, 'call() provider request failed');
+
+		// An address that is refused stays refused; there is nothing to try again.
+		if ((err as { ownNetwork?: boolean })?.ownNetwork) throw new BotProviderError('provider address is not allowed');
 
 		throw new BotProviderError('provider request failed', true);
 	}
@@ -152,7 +216,7 @@ export const stopProviderJob = async (provider: BotProvider, jobId: string): Pro
 // that room's jobs here, where ending them would stop them there.
 export const getProviderBotJobs = async (provider: BotProvider, botId: string, room: { host: string; roomId: string }): Promise<{ jobId: string; type: BotType }[]> => {
 	const query = new URLSearchParams({ host: room.host, roomId: room.roomId });
-	const { status, text } = await call(provider, 'GET', `/v1/bots/${encodeURIComponent(botId)}?${query.toString()}`, undefined, true);
+	const { status, text } = await call(provider, 'GET', `/v1/bots/${encodeURIComponent(botId)}`, undefined, true, query);
 
 	if (status === 404) return [];
 
