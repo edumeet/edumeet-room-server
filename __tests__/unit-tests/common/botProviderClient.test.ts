@@ -1,5 +1,5 @@
 import 'jest';
-import { getProviderBotJobs, startProviderJob, stopProviderJob, BotProviderError, PROVIDER_ANSWER_LIMIT, PROVIDER_TIMEOUT_MS } from '../../../src/common/botProviderClient';
+import { getProviderBotJobs, startProviderJob, stopProviderJob, BotProviderError, PROVIDER_ANSWER_LIMIT, PROVIDER_TIMEOUT_MS, providerTransport } from '../../../src/common/botProviderClient';
 import { BotProvider } from '../../../src/common/botProfile';
 
 const provider: BotProvider = { credentialId: 7, label: 'Acme', jobTypes: [ 'recorder' ], apiUrl: 'https://rec.example.com/', apiSecret: 'acme-key' };
@@ -28,10 +28,15 @@ const answerWith = (status: number, text: string) => {
 	};
 };
 const fetchMock = jest.fn();
+const realSend = providerTransport.send;
 
 beforeEach(() => {
 	fetchMock.mockReset();
-	global.fetch = fetchMock as unknown as typeof fetch;
+	providerTransport.send = fetchMock;
+});
+
+afterAll(() => {
+	providerTransport.send = realSend;
 });
 
 describe('calling a bot provider', () => {

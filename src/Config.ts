@@ -73,6 +73,8 @@ export interface Config {
 	countryToRegion?: Record<string, string | string[]>;
 	defaultAllowedMediaNodeRegions?: string[];
 	maxBotJobsPerRoom?: number;
+	// Bot provider hosts on a private network that the room server may call.
+	botProviderPrivateHosts?: string[];
 	clientMonitoring?: ClientMonitoringConfig;
 	suspiciousClients?: SuspiciousClientsConfig;
 }

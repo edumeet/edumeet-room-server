@@ -60,7 +60,11 @@ the bot, and every job of a bot shows the bot's state. `botStatus` with `finishe
 `type` is about that one kind of job, which ends (`finished`, nothing is sent to the provider) or
 fails (the provider is told to stop it, the moderators are told); without a `type` it is about the
 whole bot and every job it runs. A status naming a kind the bot does not run is ignored. Provider
-calls use HTTPS with certificate validation, reject redirects and time out after 10 seconds.
+calls use HTTPS with certificate validation, reject redirects and time out after 10 seconds. They go
+only to public addresses: a provider on the room server's own networks (loopback, private,
+link-local and similar) is refused, checked on the address actually connected to, unless its host
+is listed in `botProviderPrivateHosts` (see [configuration](configuration.md)). An `apiUrl` with a
+`?` or `#` is not called.
 Failures and job metadata are logged, but not the request body or API key. A failure is logged at
 info level with the room, the job or bot, its kinds, the credential and the reason, noting whether
 the bot reported it; a bot that fails as a whole tells the moderators once.

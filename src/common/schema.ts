@@ -99,6 +99,7 @@ export const AppConfigSchema = z.object({
 		.min(1)
 		.max(100)
 		.optional(),
+	botProviderPrivateHosts: z.array(z.string()).optional(),
 	clientMonitoring: z.object({
 		roomInfo: z.boolean().optional(),
 		obfuscateRoomName: z.boolean().optional()
