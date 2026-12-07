@@ -53,8 +53,9 @@ the room was created) and the moderator who started the job, resolved to address
 running without recipients. It also carries the tenant's `locale`, read with the tenant when the room
 was created. A transcriber page declares no video capability, so no video consumer is created for it.
 
-The room-server calls a provider twice per job, to start it and to stop it, and learns everything
-in between from the bot's own connection: joining, the `botStatus` notification the page sends, and
+The room-server calls a provider twice per job, to start it and to stop it (and, while a bot
+transcribes, to pass on who speaks, see below), and learns everything in between from the bot's own
+connection: joining, the `botStatus` notification the page sends, and
 leaving. The join, running, heartbeat, reconnect and leave timers of the provider contract belong to
 the bot, and every job of a bot shows the bot's state. `botStatus` with `finished` or `failed` and a
 `type` is about that one kind of job, which ends (`finished`, nothing is sent to the provider) or
@@ -68,6 +69,17 @@ is listed in `botProviderPrivateHosts` (see [configuration](configuration.md)). 
 Failures and job metadata are logged, but not the request body or API key. A failure is logged at
 info level with the room, the job or bot, its kinds, the credential and the reason, noting whether
 the bot reported it; a bot that fails as a whole tells the moderators once.
+
+A bot page tells the room-server who it hears speak each time that changes (`botSpeaker`, with the
+`peerId` of the loudest participant, or without one for silence). The room-server takes a report
+only from a bot with a running transcriber job, and only about a participant of the bot's session.
+It adds the participant's display name and its own time, leaves out a speaker heard again, and sends
+the changes to the bot's provider at most once a second, one request at a time:
+`POST /v1/bots/<botId>/speakers?host=<host>&roomId=<room>`, at most 50 changes in a request and 200
+waiting. A batch that does not get through is dropped and the next one waits 10 seconds, and a
+provider that answers 404 gets no more for that bot. What is
+still waiting when the transcription stops goes out all the same. A plain bot's `botSpeaker` is
+heard and ignored, like its `botStatus`.
 
 Every bot page reports itself running every 20 seconds (`botStatus`); a bot that runs no jobs
 here is heard and ignored, so its reports do not reach the log. A bot page carries its bot id in

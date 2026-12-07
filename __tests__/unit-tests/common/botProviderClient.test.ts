@@ -1,5 +1,5 @@
 import 'jest';
-import { getProviderBotJobs, startProviderJob, stopProviderJob, BotProviderError, PROVIDER_ANSWER_LIMIT, PROVIDER_TIMEOUT_MS, providerTransport } from '../../../src/common/botProviderClient';
+import { getProviderBotJobs, sendProviderSpeakers, startProviderJob, stopProviderJob, BotProviderError, PROVIDER_ANSWER_LIMIT, PROVIDER_TIMEOUT_MS, providerTransport } from '../../../src/common/botProviderClient';
 import { BotProvider } from '../../../src/common/botProfile';
 
 const provider: BotProvider = { credentialId: 7, label: 'Acme', jobTypes: [ 'recorder' ], apiUrl: 'https://rec.example.com/', apiSecret: 'acme-key' };
@@ -151,5 +151,28 @@ describe('calling a bot provider', () => {
 
 		fetchMock.mockResolvedValue(answerWith(200, 'x'.repeat(PROVIDER_ANSWER_LIMIT + 1)));
 		await expect(getProviderBotJobs(provider, 'b1', room)).rejects.toThrow('too large');
+	});
+
+	test('posts who speaks for a bot in its room, and reads no answer', async () => {
+		const changes = [ { at: '2026-12-07T10:00:00.000Z', peerId: 'p1', name: 'Anna' }, { at: '2026-12-07T10:00:04.500Z' } ];
+		const room = { host: 'meet.example.org', roomId: 'lecture 1&x' };
+
+		fetchMock.mockResolvedValue(answer(204));
+		expect(await sendProviderSpeakers(provider, 'b/1', room, changes)).toBe(true);
+
+		const [ url, init ] = fetchMock.mock.calls[0];
+
+		expect(String(url)).toBe('https://rec.example.com/v1/bots/b%2F1/speakers?host=meet.example.org&roomId=lecture+1%26x');
+		expect(init).toMatchObject({ method: 'POST', redirect: 'error', body: JSON.stringify({ changes }) });
+		expect(Object.fromEntries(init.headers)).toEqual({ 'authorization': 'Bearer acme-key', 'content-type': 'application/json' });
+
+		fetchMock.mockResolvedValue(answer(404));
+		expect(await sendProviderSpeakers(provider, 'b1', room, changes)).toBe(false);
+
+		fetchMock.mockResolvedValue(answer(503));
+		await expect(sendProviderSpeakers(provider, 'b1', room, changes)).rejects.toMatchObject({ retryable: true });
+
+		fetchMock.mockResolvedValue(answer(400));
+		await expect(sendProviderSpeakers(provider, 'b1', room, changes)).rejects.toMatchObject({ retryable: false });
 	});
 });

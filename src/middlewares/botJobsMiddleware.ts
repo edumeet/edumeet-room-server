@@ -76,6 +76,15 @@ export const createBotJobsMiddleware = ({ room }: { room: Room; }): Middleware<P
 				break;
 			}
 
+			case 'botSpeaker': {
+				if (!peer.headless) break;
+
+				if (peer.botId) room.botJobs.speaker(peer, message.data?.peerId);
+				context.handled = true;
+
+				break;
+			}
+
 			default: {
 				break;
 			}
