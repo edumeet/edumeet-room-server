@@ -3,8 +3,8 @@ import Room from '../../src/Room';
 import { Peer, PeerContext } from '../../src/Peer';
 import MediaService from '../../src/MediaService';
 import BreakoutRoom from '../../src/BreakoutRoom';
-import { BOT_JOB_TIMERS, MAX_ACTIVE_BOT_JOBS, MAX_BOT_JOBS_LIMIT } from '../../src/BotJobs';
-import { BotProvider } from '../../src/common/botProfile';
+import { BOT_JOB_TIMERS, MAX_ACTIVE_BOT_JOBS, MAX_BOT_JOBS_LIMIT, MAX_SPEAKER_BATCH, SPEAKER_BATCH_MS, SPEAKER_RETRY_MS } from '../../src/BotJobs';
+import { BotProvider, BotType } from '../../src/common/botProfile';
 import { Permission } from '../../src/common/authorization';
 import * as providerClient from '../../src/common/botProviderClient';
 
@@ -12,8 +12,10 @@ jest.mock('../../src/common/botProviderClient', () => ({
 	startProviderJob: jest.fn(async () => undefined),
 	stopProviderJob: jest.fn(async () => undefined),
 	getProviderBotJobs: jest.fn(async () => []),
+	sendProviderSpeakers: jest.fn(async () => true),
 }));
 
+const sendProviderSpeakers = providerClient.sendProviderSpeakers as jest.Mock;
 const startProviderJob = providerClient.startProviderJob as jest.Mock;
 const stopProviderJob = providerClient.stopProviderJob as jest.Mock;
 const getProviderBotJobs = providerClient.getProviderBotJobs as jest.Mock;
@@ -72,6 +74,8 @@ beforeEach(() => {
 	stopProviderJob.mockClear();
 	getProviderBotJobs.mockReset();
 	getProviderBotJobs.mockImplementation(async () => []);
+	sendProviderSpeakers.mockReset();
+	sendProviderSpeakers.mockImplementation(async () => true);
 });
 
 afterEach(() => {
@@ -1235,5 +1239,183 @@ describe('who is told about the recording', () => {
 
 		expect(second.body).toBeDefined();
 		expect('recipients' in second.body).toBe(false);
+	});
+});
+
+describe('who a transcribing bot hears speak', () => {
+	const scribe: BotProvider = { credentialId: 8, label: 'Acme Scribe', jobTypes: [ 'transcriber' ], apiUrl: 'https://scribe.example.com', apiSecret: 'key' };
+
+	const joinBot = async (room: Room, botId: string, type: BotType, credentialId: number, host?: string): Promise<Peer> => {
+		const bot = new Peer({ id: `b-${created.length}`, sessionId: room.sessionId, reconnectKey: 'k', headless: true, botVerified: true, botType: type, botId });
+
+		jest.spyOn(bot, 'notify').mockImplementation(() => undefined);
+		created.push(bot);
+		expect(await room.botJobs.admit({ botId, credentialId, botType: type, host })).toEqual({ known: true });
+		room.joinPeer(bot);
+
+		return bot;
+	};
+
+	const transcribing = async (provider: BotProvider = scribe, type: BotType = 'transcriber') => {
+		const room = makeRoom([ provider ]);
+		const anna = makeHuman(room);
+		const bob = makeHuman(room, false);
+
+		anna.displayName = 'Anna';
+		bob.displayName = 'Bob';
+
+		const { response } = await request(anna, 'moderator:startBotJob', { type });
+
+		await flush();
+
+		const botId = botIdOf(startProviderJob.mock.calls.length - 1);
+		const bot = await joinBot(room, botId, type, provider.credentialId);
+
+		return { room, anna, bob, bot, botId, jobId: response.jobId as string };
+	};
+
+	const speak = (bot: Peer, peerId?: string) => request(bot, 'botSpeaker', peerId === undefined ? {} : { peerId });
+	const sent = () => sendProviderSpeakers.mock.calls.map(([ , , , changes ]) => changes);
+
+	test('tells the provider a second at a time, by the room\'s names and this server\'s time', async () => {
+		const { room, anna, bob, bot, botId } = await transcribing();
+		const at = new Date().toISOString();
+
+		expect((await speak(bot, anna.id)).handled).toBe(true);
+		await speak(bot, bob.id);
+		await speak(bot);
+		expect(sendProviderSpeakers).not.toHaveBeenCalled();
+
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS);
+
+		expect(sendProviderSpeakers).toHaveBeenCalledTimes(1);
+		expect(sendProviderSpeakers).toHaveBeenCalledWith(scribe, botId, { host: 'meet.example.org', roomId: room.id }, [
+			{ at, peerId: anna.id, name: 'Anna' },
+			{ at, peerId: bob.id, name: 'Bob' },
+			{ at },
+		]);
+	});
+
+	test('leaves out the speaker heard last, and anybody who is not a participant of the session', async () => {
+		const { anna, bot } = await transcribing();
+
+		await speak(bot, anna.id);
+		await speak(bot, anna.id);
+		await speak(bot, 'nobody');
+		await speak(bot, bot.id);
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS);
+
+		expect(sent()).toEqual([ [ { at: expect.any(String), peerId: anna.id, name: 'Anna' } ] ]);
+	});
+
+	test('is not taken from a bot that does not transcribe', async () => {
+		const { anna, bot } = await transcribing(recorder, 'recorder');
+
+		expect((await speak(bot, anna.id)).handled).toBe(true);
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS);
+
+		expect(sendProviderSpeakers).not.toHaveBeenCalled();
+	});
+
+	test('goes out one batch at a time, in order', async () => {
+		const { anna, bob, bot } = await transcribing();
+		let answer: () => void = () => undefined;
+
+		sendProviderSpeakers.mockImplementationOnce(() => new Promise((resolve) => {
+			answer = () => resolve(true);
+		}));
+
+		await speak(bot, anna.id);
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS);
+		await speak(bot, bob.id);
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS * 3);
+		expect(sendProviderSpeakers).toHaveBeenCalledTimes(1);
+
+		answer();
+		await flush();
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS);
+
+		expect(sent()).toEqual([ [ expect.objectContaining({ peerId: anna.id }) ], [ expect.objectContaining({ peerId: bob.id }) ] ]);
+	});
+
+	test('drops a batch that did not get through and waits longer, and stops for a provider that takes none', async () => {
+		const { anna, bob, bot } = await transcribing();
+
+		sendProviderSpeakers.mockRejectedValueOnce(new Error('down'));
+		await speak(bot, anna.id);
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS);
+		await flush();
+		await speak(bot, bob.id);
+		jest.advanceTimersByTime(SPEAKER_RETRY_MS - SPEAKER_BATCH_MS);
+		await flush();
+		expect(sendProviderSpeakers).toHaveBeenCalledTimes(1);
+
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS);
+		await flush();
+		expect(sent()).toEqual([ [ expect.objectContaining({ peerId: anna.id }) ], [ expect.objectContaining({ peerId: bob.id }) ] ]);
+
+		sendProviderSpeakers.mockResolvedValueOnce(false);
+		await speak(bot, anna.id);
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS);
+		await flush();
+		await speak(bot);
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS * 2);
+		await flush();
+
+		expect(sendProviderSpeakers).toHaveBeenCalledTimes(3);
+	});
+
+	test('sends a long backlog in requests of a bounded size, and keeps only so much of it', async () => {
+		const { anna, bob, bot } = await transcribing();
+
+		for (let i = 0; i < 300; i++) await speak(bot, i % 2 ? bob.id : anna.id);
+
+		for (let i = 0; i < 6; i++) {
+			jest.advanceTimersByTime(SPEAKER_BATCH_MS);
+			await flush();
+		}
+
+		expect(sent().map((changes) => changes.length)).toEqual([ MAX_SPEAKER_BATCH, MAX_SPEAKER_BATCH, MAX_SPEAKER_BATCH, MAX_SPEAKER_BATCH ]);
+	});
+
+	test('sends what is left when the transcription stops, and nothing heard after', async () => {
+		const { anna, bob, bot, jobId } = await transcribing();
+
+		await speak(bot, anna.id);
+		await request(anna, 'moderator:stopBotJob', { jobId });
+		await speak(bot, bob.id);
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS);
+
+		expect(sent()).toEqual([ [ expect.objectContaining({ peerId: anna.id }) ] ]);
+	});
+
+	test('names the host a bot came back by after a restart', async () => {
+		const room = makeRoom([ scribe ]);
+		const anna = makeHuman(room);
+		const botId = '5b2f1c1e-0000-4000-8000-000000000001';
+
+		getProviderBotJobs.mockResolvedValue([ { jobId: '5b2f1c1e-0000-4000-8000-000000000002', type: 'transcriber' } ]);
+
+		const bot = await joinBot(room, botId, 'transcriber', scribe.credentialId, 'alias.example.org');
+
+		await speak(bot, anna.id);
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS);
+
+		expect(sendProviderSpeakers).toHaveBeenCalledWith(scribe, botId, { host: 'alias.example.org', roomId: room.id }, expect.any(Array));
+	});
+
+	test('is heard and ignored from a plain bot, and not taken from a participant', async () => {
+		const { room, anna } = await transcribing();
+		const plain = new Peer({ id: 'plain', sessionId: room.sessionId, reconnectKey: 'k', headless: true });
+
+		jest.spyOn(plain, 'notify').mockImplementation(() => undefined);
+		created.push(plain);
+		room.joinPeer(plain);
+
+		expect((await speak(plain, anna.id)).handled).toBe(true);
+		expect((await request(anna, 'botSpeaker', { peerId: anna.id })).handled).toBe(false);
+		jest.advanceTimersByTime(SPEAKER_BATCH_MS);
+
+		expect(sendProviderSpeakers).not.toHaveBeenCalled();
 	});
 });

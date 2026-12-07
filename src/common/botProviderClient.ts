@@ -234,3 +234,26 @@ export const getProviderBotJobs = async (provider: BotProvider, botId: string, r
 		throw new BotProviderError('provider answer is not JSON');
 	}
 };
+
+// Without a speaker, nobody speaks from `at` on.
+export interface ProviderSpeakerChange {
+	at: string;
+	peerId?: string;
+	name?: string;
+}
+
+// `false`: the provider takes no speakers for this bot.
+export const sendProviderSpeakers = async (provider: BotProvider, botId: string, room: { host: string; roomId: string }, changes: ProviderSpeakerChange[]): Promise<boolean> => {
+	const query = new URLSearchParams({ host: room.host, roomId: room.roomId });
+	const { status } = await call(provider, 'POST', `/v1/bots/${encodeURIComponent(botId)}/speakers`, { changes }, false, query);
+
+	if (status === 404) return false;
+
+	if (status < 200 || status > 299) {
+		logger.warn({ credentialId: provider.credentialId, status }, 'sendProviderSpeakers() provider refused the speakers');
+
+		throw new BotProviderError('provider refused the speakers', passing(status));
+	}
+
+	return true;
+};

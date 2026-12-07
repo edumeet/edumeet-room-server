@@ -4,7 +4,7 @@ import type Room from './Room';
 import type { Peer } from './Peer';
 import { Permission } from './common/authorization';
 import { asBotType, BotProvider, BotRecipient, BotRejection, BotType } from './common/botProfile';
-import { getProviderBotJobs, startProviderJob } from './common/botProviderClient';
+import { getProviderBotJobs, ProviderSpeakerChange, sendProviderSpeakers, startProviderJob } from './common/botProviderClient';
 import { stopProviderJobPersistently } from './common/botProviderStop';
 
 const logger = new Logger('BotJobs');
@@ -20,6 +20,13 @@ export const BOT_JOB_TIMERS = {
 
 export const MAX_ACTIVE_BOT_JOBS = 10;
 export const MAX_BOT_JOBS_LIMIT = 100;
+
+// Part of the provider contract too.
+export const SPEAKER_BATCH_MS = 1_000;
+export const SPEAKER_RETRY_MS = 10_000;
+export const MAX_SPEAKER_BATCH = 50;
+
+const MAX_SPEAKERS_WAITING = 200;
 
 export class BotJobLimitError extends Error {
 	public readonly limit: number;
@@ -61,10 +68,22 @@ interface Bot {
 	provider: BotProvider;
 	state: BotState;
 	jobs: BotJob[];
+	// The host the provider knows the bot by, which a bot that came back after a restart brought.
+	host?: string;
 	peer?: Peer;
 	timer?: ReturnType<typeof setTimeout>;
 	wasRunning?: boolean;
 	lastStatus?: number;
+	speakers?: Speakers;
+}
+
+interface Speakers {
+	pending: ProviderSpeakerChange[];
+	last?: string;
+	timer?: ReturnType<typeof setTimeout>;
+	sending: boolean;
+	refused: boolean;
+	retryAt?: number;
 }
 
 interface BotJob {
@@ -129,7 +148,7 @@ export default class BotJobs {
 		let bot = [ ...this.#bots.values() ].find((b) => b.sessionId === sessionId && b.provider.credentialId === provider.credentialId && !botOver(b) && b.state !== 'leaving');
 
 		if (!bot) {
-			const fresh: Bot = { id: randomUUID(), sessionId, provider, state: 'starting', jobs: [] };
+			const fresh: Bot = { id: randomUUID(), sessionId, provider, state: 'starting', jobs: [], host: this.#host() };
 
 			this.#rememberBot(fresh);
 			this.#arm(fresh, BOT_JOB_TIMERS.join, () => this.#failBot(fresh, 'joinTimeout'));
@@ -326,7 +345,7 @@ export default class BotJobs {
 				jobs.push(entry);
 			}
 
-			const bot: Bot = { id: botId, sessionId: session, provider, state: 'starting', jobs: [] };
+			const bot: Bot = { id: botId, sessionId: session, provider, state: 'starting', jobs: [], host: host ?? this.#host() };
 
 			this.#rememberBot(bot);
 
@@ -436,6 +455,68 @@ export default class BotJobs {
 			if (job) this.#failJob(job, text, true);
 			else this.#failBot(bot, text, true);
 		}
+	}
+
+	// Who a transcribing bot hears speak: a participant of its session, or nobody. The
+	// name is the room's and the time this server's, so a bot cannot make up either.
+	public speaker(peer: Peer, peerId: unknown): void {
+		const bot = this.#botOf(peer);
+
+		if (!bot || botOver(bot) || bot.state === 'leaving') return;
+		if (!liveJobs(bot).some((job) => job.type === 'transcriber')) return;
+
+		const speaker = peerId == null ? undefined : this.#room.participants.find((p) => p.id === peerId && p.sessionId === bot.sessionId);
+
+		if (peerId != null && !speaker) return;
+
+		const speakers = bot.speakers ??= { pending: [], sending: false, refused: false };
+		const key = speaker?.id ?? '';
+
+		if (speakers.refused || speakers.last === key || speakers.pending.length >= MAX_SPEAKERS_WAITING) return;
+
+		speakers.last = key;
+		speakers.pending.push({ at: new Date().toISOString(), ...(speaker ? { peerId: speaker.id, name: (speaker.displayName ?? '').slice(0, 256) } : {}) });
+		this.#sendSpeakersLater(bot, speakers);
+	}
+
+	#sendSpeakersLater(bot: Bot, speakers: Speakers): void {
+		if (speakers.timer || speakers.sending) return;
+
+		const delay = Math.max(SPEAKER_BATCH_MS, (speakers.retryAt ?? 0) - Date.now());
+
+		speakers.timer = setTimeout(() => this.#sendSpeakers(bot, speakers), delay);
+		speakers.timer.unref?.();
+	}
+
+	// One request at a time, so the provider gets the changes in order. A batch that does not
+	// get through is dropped: a gap in who spoke rather than a backlog on this server; a
+	// provider that fails is asked again less often, which also keeps the log quiet. What is
+	// still waiting when the job ends goes out all the same.
+	#sendSpeakers(bot: Bot, speakers: Speakers): void {
+		speakers.timer = undefined;
+
+		if (speakers.refused || speakers.pending.length === 0) return;
+
+		const changes = speakers.pending.splice(0, MAX_SPEAKER_BATCH);
+
+		speakers.sending = true;
+		sendProviderSpeakers(bot.provider, bot.id, { host: bot.host ?? this.#host(), roomId: this.#room.id }, changes)
+			.then((taken) => {
+				speakers.retryAt = undefined;
+
+				if (taken) return;
+
+				speakers.refused = true;
+				speakers.pending = [];
+				logger.info('speaker() the provider takes no speakers for the bot [roomId: %s, botId: %s]', this.#room.id, bot.id);
+			}, () => {
+				speakers.retryAt = Date.now() + SPEAKER_RETRY_MS;
+			})
+			.finally(() => {
+				speakers.sending = false;
+
+				if (speakers.pending.length > 0) this.#sendSpeakersLater(bot, speakers);
+			});
 	}
 
 	// A bot of a breakout room that did not survive a restart of this server: its jobs, which
