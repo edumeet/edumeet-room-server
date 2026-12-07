@@ -28,6 +28,16 @@ ignoreUntil = 2027-02-18
 reason = "glob 10 has no fix (fixed in 13.0.7 and 14.0.2); used only by jest's coverage (test-exclude 7 via babel-plugin-istanbul), never loaded at runtime."
 
 [[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+# glob silently drops an absolute `ignore` pattern when the root or cwd path
+# contains braces. Fixed only in glob 14.0.6. Reached via jest 30 (glob 10.5.0)
+# and babel-plugin-istanbul 7 > test-exclude 6 (glob 7.2.3), which run over our
+# own project directory; its path has no braces and never comes from a client.
+# Drop this entry once jest and test-exclude move to glob >= 14.0.6.
+ignoreUntil = 2027-03-07
+reason = "glob fix needs major 14 (14.0.6), not yet accepted by jest or test-exclude; used only by jest and its coverage over our own project directory, never loaded at runtime."
+
+[[IgnoredVulns]]
 id = "GHSA-c859-jr93-m5j4"
 # minimatch.escape() output matches more or less than the literal input. Fixed
 # only in minimatch 11.0.8. Same users as GHSA-g3hv above.
@@ -78,6 +88,11 @@ reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used
 [[IgnoredVulns]]
 id = "GHSA-7c32-79xj-j3jp"
 ignoreUntil = 2027-03-02
+reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-9239-v992-p74f"
+ignoreUntil = 2027-03-07
 reason = "tar fix needs major 8, not yet accepted by node-gyp or mediasoup; used only at install time to unpack the Node.js headers from nodejs.org and mediasoup's prebuilt worker from GitHub; never loaded at runtime."
 
 [[IgnoredVulns]]
