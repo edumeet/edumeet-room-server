@@ -50,30 +50,43 @@ const refuse = (socket: Socket): void => {
 	if (!cut(socket)) socket.disconnect(true);
 };
 
+// The sign-in token, the meeting token and the reconnect key travel in the handshake body: a proxy
+// in front of the room server logs the address of a request, not its body. A client from before
+// this change sends them in the query of the address. That is still read, for as long as browsers
+// hold such a client; the body wins when both are there.
+const fromBodyOrQuery = (socket: Socket, name: string): string | undefined => {
+	const inBody: unknown = socket.handshake.auth?.[name];
+
+	if (typeof inBody === 'string' && inBody) return inBody;
+
+	const inQuery = socket.handshake.query[name];
+
+	return typeof inQuery === 'string' && inQuery ? inQuery : undefined;
+};
+
 export const socketHandler = (socket: Socket) => {
 	const {
 		roomId,
 		peerId,
 		tenantFqdn,
 		displayName,
-		token,
-		reconnectKey,
-		meetingToken,
 		headless,
 		botType,
 		session,
 		botId,
 	} = socket.handshake.query;
+	const token = fromBodyOrQuery(socket, 'token');
+	const reconnectKey = fromBodyOrQuery(socket, 'reconnectKey');
+	const meetingToken = fromBodyOrQuery(socket, 'meetingToken');
 	// The bot token travels in the handshake body, never in the URL.
 	const botToken = socket.handshake.auth?.botToken;
 
 	logger.debug(
-		'socketHandler() - socket connection [socketId: %s, roomId: %s, peerId: %s, tenantFqdn: %s, reconnectKey: %s]',
+		'socketHandler() - socket connection [socketId: %s, roomId: %s, peerId: %s, tenantFqdn: %s]',
 		socket.id,
 		roomId,
 		peerId,
-		tenantFqdn,
-		reconnectKey
+		tenantFqdn
 	);
 
 	if (!roomId || !peerId || !reconnectKey) {
@@ -152,9 +165,9 @@ export const socketHandler = (socket: Socket) => {
 		peerId as string,
 		roomId as string,
 		tenantFqdnParsed as string,
-		reconnectKey as string,
+		reconnectKey,
 		displayName as string,
-		token as string,
+		token,
 		normalizeMeetingToken(meetingToken),
 		headless === '1' || headless === 'true',
 		typeof botToken === 'string' && botToken ? botToken : undefined,

@@ -107,7 +107,7 @@ export default class ServerManager {
 		botIdText?: string,
 	): Promise<void> {
 		logger.debug(
-			{ peerId, displayName, roomId, tenantFqdn, reconnectKey, headless },
+			{ peerId, displayName, roomId, tenantFqdn, headless },
 			'handleConnection() init params'
 		);
 
