@@ -191,7 +191,7 @@ export class Peer extends EventEmitter {
 		botId,
 	}: PeerOptions) {
 		logger.debug(
-			{ id, managedId, displayName, sessionId, reconnectKey },
+			{ id, managedId, displayName, sessionId },
 			'Peer constructor()'
 		);
 
