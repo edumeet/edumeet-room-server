@@ -2,7 +2,7 @@ import { Logger, Middleware } from 'edumeet-common';
 import { PeerContext } from '../Peer';
 import Room from '../Room';
 import { verifyPeer } from '../common/token';
-import { updatePeerPermissions } from '../common/authorization';
+import { refreshPeerGroups, updatePeerPermissions } from '../common/authorization';
 import { displayNameText, isValidPicture, isValidReaction } from '../common/textValidation';
 
 const logger = new Logger('PeerMiddleware');
@@ -140,9 +140,16 @@ export const createPeerMiddleware = ({ room }: { room: Room; }): Middleware<Peer
 				const { token } = message.data;
 				const managedId = token ? verifyPeer(token, room.tenantId) : undefined;
 
-				peer.setManagedId(managedId);
+				// A renewed token of the same user changes nothing, so rights given in the meeting stay.
+				if (managedId !== peer.managedId) {
+					peer.setManagedId(managedId);
+					peer.groupIds = [];
 
-				updatePeerPermissions(room, peer);
+					updatePeerPermissions(room, peer);
+
+					// Read in the background: the client gives up on a request after 3 seconds.
+					refreshPeerGroups(room, peer, false);
+				}
 
 				context.handled = true;
 

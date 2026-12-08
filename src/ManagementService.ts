@@ -3,7 +3,7 @@ import io, { Socket } from 'socket.io-client';
 import { Application, FeathersService, feathers } from '@feathersjs/feathers';
 import socketio from '@feathersjs/socketio-client';
 import authentication from '@feathersjs/authentication-client';
-import { Logger, skipIfClosed } from 'edumeet-common';
+import { Logger, skipIfClosed, timeoutPromise } from 'edumeet-common';
 import { Peer } from './Peer';
 import Room from './Room';
 import {
@@ -52,8 +52,9 @@ const config = getConfig();
 const logger = new Logger('ManagementService');
 
 const BOT_PROVIDERS_TIMEOUT_MS = 5_000;
+const USER_GROUPS_TIMEOUT_MS = 5_000;
 // The management server pages at 50 at most.
-const RECIPIENTS_PAGE = 50;
+const MANAGEMENT_PAGE = 50;
 
 interface ManagementServiceOptions {
 	managedRooms: Map<string, Room>;
@@ -120,6 +121,7 @@ export default class ManagementService {
 	#usersService: FeathersService;
 	#groupsService: FeathersService;
 	#groupUsersService: FeathersService;
+	#userGroupReads = new Map<string, Promise<string[]>>();
 
 	#rolesService: FeathersService;
 	#rolePermissionsService: FeathersService;
@@ -257,8 +259,8 @@ export default class ManagementService {
 
 		const recipients: BotRecipient[] = [];
 
-		for (let start = 0; start < ids.length; start += RECIPIENTS_PAGE) {
-			const page = ids.slice(start, start + RECIPIENTS_PAGE);
+		for (let start = 0; start < ids.length; start += MANAGEMENT_PAGE) {
+			const page = ids.slice(start, start + MANAGEMENT_PAGE);
 			// Bounded like the providers lookup: a job must not wait on a hung management server.
 			const result = await Promise.race([
 				this.runAuthenticated(() => this.#usersService.find({ query: { id: { $in: page }, $limit: page.length } })) as Promise<unknown>,
@@ -271,6 +273,48 @@ export default class ManagementService {
 		}
 
 		return recipients;
+	}
+
+	// The groups the user is a member of. A room gives its group roles to their members.
+	@skipIfClosed
+	public async getUserGroupIds(userId: string): Promise<string[]> {
+		logger.debug('getUserGroupIds() [userId: %s]', userId);
+
+		if (!/^\d+$/.test(userId)) return [];
+
+		const [ error ] = await this.ready;
+
+		if (error) throw error;
+
+		// One read per user at a time, shared by everyone who asks meanwhile.
+		let reading = this.#userGroupReads.get(userId);
+
+		if (!reading) {
+			reading = timeoutPromise(this.readUserGroupIds(userId), USER_GROUPS_TIMEOUT_MS)
+				.finally(() => this.#userGroupReads.delete(userId));
+			this.#userGroupReads.set(userId, reading);
+		}
+
+		return reading;
+	}
+
+	private async readUserGroupIds(userId: string): Promise<string[]> {
+		const groupIds: string[] = [];
+
+		for (let skip = 0; ;) {
+			const result = await this.runAuthenticated(
+				() => this.#groupUsersService.find({ query: { userId: Number(userId), $sort: { id: 1 }, $limit: MANAGEMENT_PAGE, $skip: skip } })
+			);
+			const page: Array<{ groupId?: unknown }> = Array.isArray(result) ? result : result?.data ?? [];
+
+			for (const { groupId } of page) {
+				if (groupId !== undefined && groupId !== null) groupIds.push(String(groupId));
+			}
+
+			skip += page.length;
+
+			if (Array.isArray(result) || page.length === 0 || skip >= Number(result?.total ?? 0)) return groupIds;
+		}
 	}
 
 	@skipIfClosed

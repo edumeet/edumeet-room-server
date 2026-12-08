@@ -28,7 +28,7 @@ import { MediaNode } from './media/MediaNode';
 import { countryToRegions } from './common/regions';
 import BreakoutRoom from './BreakoutRoom';
 import BotJobs, { MAX_ACTIVE_BOT_JOBS } from './BotJobs';
-import { Permission, ensureUnmanagedModerator, isAllowed, lobbyPermissions, updatePeerPermissions } from './common/authorization';
+import { Permission, ensureUnmanagedModerator, isAllowed, loadPeerGroups, lobbyPermissions, updatePeerPermissions } from './common/authorization';
 import { MeetingTokenLookup, MeetingTokenRefusal, admitMeetingToken, releaseMeetingToken } from './common/meetingToken';
 import { safePromise } from './common/safePromise';
 import { IceServer, getCredentials, getIceServers } from './common/turnCredentials';
@@ -151,6 +151,8 @@ export default class Room extends EventEmitter {
 	public validateMeetingToken?: (token: string) => Promise<MeetingTokenLookup>;
 	// eslint-disable-next-line no-unused-vars
 	public reportMeetingActivity?: (token: string) => Promise<unknown> | undefined;
+	// eslint-disable-next-line no-unused-vars
+	public loadGroupIds?: (userId: string) => Promise<string[]> | undefined;
 	#meetingActivityTimer?: ReturnType<typeof setInterval>;
 	public tracker?: string; // Torrent tracker
 	public maxFileSize = 100_000_000; // Torrent tracker
@@ -429,6 +431,9 @@ export default class Room extends EventEmitter {
 			return peer.close();
 		}
 
+		// Cached permissions were checked against this revision: one taken away while the peer waits here is not handed back.
+		const revision = this.permissionsRevision;
+
 		try {
 			this.waitingPeers.add(peer);
 
@@ -449,10 +454,19 @@ export default class Room extends EventEmitter {
 				if (rejection) return this.rejectMeetingToken(peer, rejection);
 			}
 
+			const groupsLoading = loadPeerGroups(this, peer);
+
+			if (groupsLoading) {
+				await groupsLoading;
+
+				if (this.closed) throw new RoomClosedError('room closed');
+				if (peer.closed) return;
+			}
+
 			this.waitingPeers.remove(peer);
 
 			// This will update the permissions of the peer based on what we possibly got from the management service
-			updatePeerPermissions(this, peer, false, isReconnect);
+			updatePeerPermissions(this, peer, false, isReconnect && this.permissionsRevision === revision);
 
 			// The headless flag is the client's own claim, also on a reconnect: a bot passes
 			// the lock only with BYPASS_ROOM_LOCK, which the tenant's verified bots get.

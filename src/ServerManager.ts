@@ -519,6 +519,7 @@ export default class ServerManager {
 					room.meetingsOnly = Boolean(managedRoom.meetingsOnly);
 					if (managementService) {
 						room.validateMeetingToken = (meetingToken) => managementService.lookupMeetingToken(managedRoom.id, meetingToken);
+						room.loadGroupIds = (userId) => managementService.getUserGroupIds(userId);
 						room.reportMeetingActivity = (meetingToken) => managementService.reportMeetingActivity(managedRoom.id, meetingToken);
 					}
 					if (managedRoom.maxFileSize)
