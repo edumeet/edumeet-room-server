@@ -3,7 +3,7 @@ import { thisSession } from '../common/checkSessionId';
 import { PeerContext } from '../Peer';
 import Room from '../Room';
 import { verifyPeer } from '../common/token';
-import { Permission, updatePeerPermissions } from '../common/authorization';
+import { Permission, refreshPeerGroups, updatePeerPermissions } from '../common/authorization';
 import { displayNameText, isValidPicture } from '../common/textValidation';
 
 const logger = new Logger('LobbyPeerMiddleware');
@@ -62,9 +62,16 @@ export const createLobbyPeerMiddleware = ({ room }: { room: Room; }): Middleware
 				const { token } = message.data;
 				const managedId = token ? verifyPeer(token, room.tenantId) : undefined;
 
-				peer.setManagedId(managedId);
+				// A renewed token of the same user changes nothing.
+				if (managedId !== peer.managedId) {
+					peer.setManagedId(managedId);
+					peer.groupIds = [];
 
-				updatePeerPermissions(room, peer, true);
+					updatePeerPermissions(room, peer, true);
+
+					// Read in the background: the client gives up on a request after 3 seconds.
+					refreshPeerGroups(room, peer, true);
+				}
 
 				context.handled = true;
 

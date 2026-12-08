@@ -123,6 +123,49 @@ export const lobbyPermissions = (room: Room): string[] => {
 	return room.disableUnmanaged ? permissions.filter((p) => p !== Permission.BYPASS_ROOM_LOCK) : permissions;
 };
 
+/**
+ * Reads the groups of the peer's user while the room has group roles, and returns the promise
+ * when it reads them. A failed read leaves the groups the peer had.
+ */
+export const loadPeerGroups = (room: Room, peer: Peer): Promise<void> | undefined => {
+	const userId = peer.managedId;
+
+	if (!userId) {
+		peer.groupIds = [];
+
+		return;
+	}
+
+	if (peer.headless || !room.loadGroupIds || room.groupRoles.length === 0) return;
+
+	return Promise.resolve(room.loadGroupIds(userId)).then((groupIds) => {
+		// Signed in as someone else meanwhile: that sign-in reads its own groups.
+		if (groupIds && peer.managedId === userId) peer.groupIds = [ ...groupIds ];
+	}, (err) => {
+		logger.warn({ err }, 'loadPeerGroups() groups not read, the peer keeps the groups it had');
+	});
+};
+
+/**
+ * Reads the groups of the peer's user without waiting for them, and gives the peer the rights
+ * of the group roles it turns out to have.
+ */
+export const refreshPeerGroups = (room: Room, peer: Peer, promoteFromLobby: boolean): void => {
+	const userId = peer.managedId;
+	const inRoleGroup = () => room.groupRoles.some((gr) => peer.groupIds.includes(gr.groupId));
+	const wasInRoleGroup = inRoleGroup();
+
+	loadPeerGroups(room, peer)
+		?.then(() => {
+			if (peer.closed || peer.managedId !== userId) return;
+			// The read can give a group with a role here, or take one away.
+			if (!wasInRoleGroup && !inRoleGroup()) return;
+
+			updatePeerPermissions(room, peer, promoteFromLobby && room.lobbyPeers.has(peer));
+		})
+		.catch((err) => logger.warn({ err }, 'refreshPeerGroups() permissions not updated'));
+};
+
 export const updatePeerPermissions = (room: Room, peer: Peer, inLobby = false, isReconnect = false): void => {
 	if (peer.headless) {
 		peer.permissions = [ ...(peer.botVerified ? botProfile.verifiedPermissions : botProfile.permissions) ];
@@ -350,12 +393,20 @@ export const removeRoomUserRole = (room: Room, roomUserRole: ManagedUserRole): v
 };
 
 export const addRoomGroupRole = (room: Room, roomGroupRole: ManagedGroupRole): void => {
+	const first = room.groupRoles.length === 0;
+
 	room.groupRoles.push(roomGroupRole);
 
 	// Check if the peer is already in the room, if so, notify it
 	const peers = room.getPeersByGroupId(roomGroupRole.groupId);
 
 	peers.forEach((peer) => updatePeerPermissions(room, peer));
+
+	// Groups are read only while the room has group roles, so the first one reads them for everyone in it.
+	if (first) {
+		for (const peer of [ ...room.peers.items, ...room.pendingPeers.items, ...room.lobbyPeers.items ])
+			refreshPeerGroups(room, peer, false);
+	}
 };
 
 export const removeRoomGroupRole = (room: Room, roomGroupRole: ManagedGroupRole): void => {
@@ -372,37 +423,39 @@ export const removeRoomGroupRole = (room: Room, roomGroupRole: ManagedGroupRole)
 export const removeGroup = (room: Room, group: ManagedGroup): void => {
 	room.permissionsRevision++;
 
-	room.groupRoles = room.groupRoles.filter((gr) => gr.groupId !== String(group.id));
+	const groupId = String(group.id);
+	const hadRole = room.groupRoles.some((gr) => gr.groupId === groupId);
+
+	room.groupRoles = room.groupRoles.filter((gr) => gr.groupId !== groupId);
 
 	// Check if the peer is already in the room, if so, notify it
-	const peers = room.getPeersByGroupId(String(group.id));
+	for (const peer of room.getPeersByGroupId(groupId)) {
+		peer.groupIds = peer.groupIds.filter((id) => id !== groupId);
 
-	for (const peer of peers) {
-		peer.groupIds = peer.groupIds.filter((id) => id !== String(group.id));
-
-		updatePeerPermissions(room, peer);
+		if (hadRole) updatePeerPermissions(room, peer);
 	}
 };
 
+// The membership is kept also for a group without a role here: the room may give it one later.
 export const addGroupUser = (room: Room, groupUser: ManagedGroupUser): void => {
-	if (!room.groupRoles.some((gr) => gr.groupId === groupUser.groupId)) return;
+	const hasRole = room.groupRoles.some((gr) => gr.groupId === groupUser.groupId);
 
 	// Every session of the user in the room.
 	for (const peer of room.getPeersByManagedId(groupUser.userId)) {
-		peer.groupIds.push(groupUser.groupId);
-		updatePeerPermissions(room, peer);
+		if (!peer.groupIds.includes(groupUser.groupId)) peer.groupIds.push(groupUser.groupId);
+		if (hasRole) updatePeerPermissions(room, peer);
 	}
 };
 
 export const removeGroupUser = (room: Room, groupUser: ManagedGroupUser): void => {
 	room.permissionsRevision++;
 
-	if (!room.groupRoles.some((gr) => gr.groupId === groupUser.groupId)) return;
+	const hasRole = room.groupRoles.some((gr) => gr.groupId === groupUser.groupId);
 
 	// Every session of the user in the room.
 	for (const peer of room.getPeersByManagedId(groupUser.userId)) {
 		peer.groupIds = peer.groupIds.filter((id) => id !== groupUser.groupId);
-		updatePeerPermissions(room, peer);
+		if (hasRole) updatePeerPermissions(room, peer);
 	}
 };
 
