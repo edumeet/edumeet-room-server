@@ -1,6 +1,6 @@
 import 'jest';
 import { Logger } from 'edumeet-common';
-import { DrainingError, MediaNodeConnection, TimeoutError } from '../../../src/media/MediaNodeConnection';
+import { ConnectionError, DrainingError, MediaNodeConnection, TimeoutError } from '../../../src/media/MediaNodeConnection';
 import { drainGreeting, startFakeMediaNode, startSilentPort } from './fakeMediaNode';
 
 /**
@@ -59,10 +59,27 @@ test('the secret reaches the media node but not the log', async () => {
 
 	expect(error).toBeNull();
 	expect(node.secrets).toEqual([ 'top-secret' ]);
+	// Never in the address, where a proxy in front of the media node would log it.
+	expect(node.querySecrets).toEqual([ undefined ]);
 	expect(logged.length).toBeGreaterThan(0);
 	expect(JSON.stringify(logged)).not.toContain('top-secret');
 
 	sut.close();
+	await node.close();
+});
+
+test('a media node that wants the secret in the address says why it refused', async () => {
+	// A media node of 4.2-20261205-stable or older: it reads the secret from the query only.
+	const node = await startFakeMediaNode({ querySecret: 'top-secret' });
+	const sut = new MediaNodeConnection({ url: node.url, secret: 'top-secret', timeout: 3000 });
+
+	const [ error ] = await sut.ready;
+
+	expect(error).toBeInstanceOf(ConnectionError);
+	expect(error?.message).toContain('wrong secret, or a media node of 4.2-20261205-stable or older');
+	expect(error?.message).not.toContain('top-secret');
+	expect(sut.closed).toBe(true);
+
 	await node.close();
 });
 
