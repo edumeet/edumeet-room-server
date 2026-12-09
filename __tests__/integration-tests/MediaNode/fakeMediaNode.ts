@@ -19,6 +19,9 @@ export interface FakeMediaNodeOptions {
 	// silent, so the client is left to time out.
 	greeting?: SocketMessage | null;
 	onRequest?: RequestHandler;
+	// Set: the node closes every connection that does not present this secret in the
+	// address, as media nodes before edumeet-media-node #73 do.
+	querySecret?: string;
 }
 
 export const readyGreeting: SocketMessage = { method: 'mediaNodeReady', data: { workers: 2, load: 1 } };
@@ -29,8 +32,10 @@ export interface FakeMediaNode {
 	port: number;
 	url: string;
 	connections: number;
-	// The secret each connection presented in its handshake.
+	// The secret each connection presented in its handshake body (auth).
 	secrets: unknown[];
+	// The secret each connection presented in the address (query).
+	querySecrets: unknown[];
 	// Read on every connection, so a test can take the node down and bring it back.
 	greeting: SocketMessage | null;
 	close: () => Promise<void>;
@@ -44,7 +49,7 @@ const certs = () => ({
 // A socket.io server that speaks just enough of the media node protocol for the room
 // server to talk to it: it greets with mediaNodeReady and answers requests the way the
 // test asks it to. Port 0 lets the OS pick a free one, so parallel suites cannot clash.
-export const startFakeMediaNode = async ({ greeting = readyGreeting, onRequest }: FakeMediaNodeOptions = {}): Promise<FakeMediaNode> => {
+export const startFakeMediaNode = async ({ greeting = readyGreeting, onRequest, querySecret }: FakeMediaNodeOptions = {}): Promise<FakeMediaNode> => {
 	const httpsServer = https.createServer(certs());
 
 	await new Promise<void>((resolve) => httpsServer.listen({ host: '127.0.0.1', port: 0 }, resolve));
@@ -57,6 +62,7 @@ export const startFakeMediaNode = async ({ greeting = readyGreeting, onRequest }
 		url: `wss://${address}:${port}`,
 		connections: 0,
 		secrets: [],
+		querySecrets: [],
 		greeting,
 		close: async () => {
 			ioServer.disconnectSockets(true);
@@ -68,7 +74,11 @@ export const startFakeMediaNode = async ({ greeting = readyGreeting, onRequest }
 	ioServer.on('connection', (socket) => {
 		const connection = ++node.connections;
 
-		node.secrets.push(socket.handshake.query.secret);
+		node.secrets.push(socket.handshake.auth.secret);
+		node.querySecrets.push(socket.handshake.query.secret);
+
+		if (querySecret !== undefined && socket.handshake.query.secret !== querySecret)
+			return socket.disconnect(true);
 
 		if (node.greeting) socket.emit('notification', node.greeting);
 

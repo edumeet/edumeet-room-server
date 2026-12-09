@@ -83,8 +83,10 @@ export class MediaNodeConnection extends EventEmitter {
 
 		try {
 			this.#socket = io(url, {
-				...(secret ? { query: { secret } } : {}),
-				// WebSocket only: long polling would send the secret in the URL of every request.
+				// The secret travels in the handshake body, never in the address, where a proxy in
+				// front of the media node would log it. Media nodes read it there since
+				// edumeet-media-node #73 (after 4.2-20261205-stable); an older one refuses the connection.
+				...(secret ? { auth: { secret } } : {}),
 				transports: [ 'websocket' ],
 				rejectUnauthorized,
 				...(ca ? { ca } : {}),
@@ -219,8 +221,15 @@ export class MediaNodeConnection extends EventEmitter {
 			}
 		});
 
-		this.#socket.once('disconnect', () => {
-			logger.debug('socket disconnected');
+		this.#socket.once('disconnect', (reason) => {
+			logger.debug('socket disconnected [reason: %s]', reason);
+
+			// A media node that refuses the secret closes the connection right after it opened,
+			// before it greets. Said here, as the operator otherwise sees only that it closed.
+			// Ignored once the connection is ready: the promise is settled then.
+			if (reason === 'io server disconnect')
+				this.rejectReady(new ConnectionError('media node closed the connection before it was ready: wrong secret, or a media node of 4.2-20261205-stable or older, which reads the secret only from the address'));
+
 			this.close(true);
 		});
 

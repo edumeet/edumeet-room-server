@@ -42,7 +42,9 @@ describe('TLS of the media node connection', () => {
 	const cert = fs.readFileSync(path.join(fixtures, 'media-node-test.crt'), 'utf8');
 	const key = fs.readFileSync(path.join(fixtures, 'media-node-test.key'), 'utf8');
 
-	// Records every request that reaches the node, and so whether the secret was sent.
+	// Records the address of every request that reaches the node. The secret travels in the
+	// socket.io handshake body, which comes after the WebSocket upgrade: a request that
+	// reaches the node is one that could have carried it.
 	const startNode = async () => {
 		const seen: string[] = [];
 		const server = https.createServer({ cert, key }, (req, res) => {
@@ -72,7 +74,8 @@ describe('TLS of the media node connection', () => {
 		await node.stop();
 
 		expect(error?.message).toMatch(/certificate/i);
-		expect(node.seen.filter((url) => url.includes('s3cret'))).toEqual([]);
+		// TLS fails first, so no request, and no secret, reaches the node.
+		expect(node.seen).toEqual([]);
 	});
 
 	test('with the node\'s certificate as CA, the connection reaches the node', async () => {
@@ -83,6 +86,8 @@ describe('TLS of the media node connection', () => {
 		connection.close();
 		await node.stop();
 
-		expect(node.seen.some((url) => url.includes('s3cret'))).toBe(true);
+		expect(node.seen.some((url) => url.startsWith('/socket.io/'))).toBe(true);
+		// The secret is never in the address.
+		expect(node.seen.filter((url) => url.includes('s3cret'))).toEqual([]);
 	});
 });
