@@ -1,4 +1,4 @@
-import { DEPARTURE_COMMIT_MS, FOUNDER_TIMEOUT_MS, JOINER_TIMEOUT_MS, MlsGroup, UNDO_BUDGET_BYTES, UNDO_WINDOW_MS, WAIT_RETRY_MS } from '../../../src/mls/MlsGroup';
+import { DEPARTURE_COMMIT_MS, FOUNDER_TIMEOUT_MS, JOINER_TIMEOUT_MS, MlsGroup, UNDO_BUDGET_BYTES, UNDO_WINDOW_MS, WAIT_RETRY_MS, WAITER_STALE_MS } from '../../../src/mls/MlsGroup';
 
 test('The first peer to ask founds the group and later peers wait until it has published', () => {
 	const group = new MlsGroup();
@@ -199,16 +199,56 @@ test('A GroupInfo or commit of another group never replaces the group\'s state',
 	expect(group.publish('dave', 0, 'gi0-b', 'group-b')).toBe(true);
 });
 
-test('A founder whose time ran out does not found again until a group exists, so two peers cannot pass the role around', () => {
+test('When the founder runs out of time the peer that has waited longest takes over, not a newer one that asks first', () => {
 	const group = new MlsGroup();
+	const wait = { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
+
+	expect(group.join('alice', 1000)).toEqual({ role: 'founder' });
+	expect(group.join('bob', 1001)).toEqual(wait);
+	expect(group.join('bob', 1000 + FOUNDER_TIMEOUT_MS - 1)).toEqual(wait);
+	expect(group.join('mallory', 1000 + FOUNDER_TIMEOUT_MS)).toEqual(wait);
+	expect(group.join('bob', 1000 + FOUNDER_TIMEOUT_MS + 1)).toEqual({ role: 'founder' });
+
+	// alice, whose time ran out, is passed over; mallory has waited longer than its new id
+	expect(group.join('mallory', 1000 + (2 * FOUNDER_TIMEOUT_MS))).toEqual(wait);
+	expect(group.join('mallory-2', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 1)).toEqual(wait);
+	expect(group.join('alice', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 1)).toEqual(wait);
+	expect(group.join('mallory', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 2)).toEqual({ role: 'founder' });
+
+	// a new id that asks the moment mallory's time runs out is behind carol, who came before it
+	expect(group.join('carol', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 3)).toEqual(wait);
+	expect(group.join('carol', 1000 + (3 * FOUNDER_TIMEOUT_MS) + 1)).toEqual(wait);
+	expect(group.join('mallory-3', 1000 + (3 * FOUNDER_TIMEOUT_MS) + 2)).toEqual(wait);
+	expect(group.join('carol', 1000 + (3 * FOUNDER_TIMEOUT_MS) + 3)).toEqual({ role: 'founder' });
+});
+
+test('A founder whose time ran out does not found again while another peer waits, so two peers cannot pass the role around', () => {
+	const group = new MlsGroup();
+	const wait = { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
 
 	expect(group.join('alice', 1000)).toEqual({ role: 'founder' });
 	expect(group.join('bob', 1000 + FOUNDER_TIMEOUT_MS)).toEqual({ role: 'founder' });
-	expect(group.join('alice', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 1)).toEqual({ role: 'wait', retryAfterMs: expect.any(Number) });
+	expect(group.join('carol', 1000 + (2 * FOUNDER_TIMEOUT_MS) - 1)).toEqual(wait);
+	expect(group.join('alice', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 1)).toEqual(wait);
 	expect(group.join('carol', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 2)).toEqual({ role: 'founder' });
-	expect(group.join('bob', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 3)).toEqual({ role: 'wait', retryAfterMs: expect.any(Number) });
+	expect(group.join('bob', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 3)).toEqual(wait);
 	expect(group.publish('carol', 0, 'gi0')).toBe(true);
 	expect(group.join('alice', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 4)).toEqual({ role: 'joiner', epoch: 0, groupInfo: 'gi0' });
+});
+
+test('A peer that stopped asking does not hold up those still waiting, and keeps its place when it asks again', () => {
+	const group = new MlsGroup();
+	const wait = { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
+
+	expect(group.join('alice', 1000)).toEqual({ role: 'founder' });
+	expect(group.join('bob', 1001)).toEqual(wait);
+	expect(group.join('carol', 1002)).toEqual(wait);
+	expect(group.join('carol', 1000 + FOUNDER_TIMEOUT_MS)).toEqual({ role: 'founder' });
+
+	expect(group.join('dave', 1000 + (2 * FOUNDER_TIMEOUT_MS) - 1)).toEqual(wait);
+	expect(group.join('bob', 1000 + (2 * FOUNDER_TIMEOUT_MS) - WAITER_STALE_MS + 1)).toEqual(wait);
+	expect(group.join('dave', 1000 + (2 * FOUNDER_TIMEOUT_MS))).toEqual(wait);
+	expect(group.join('bob', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 1)).toEqual({ role: 'founder' });
 });
 
 test('The cheap checks of a commit can be asked first, without the messages', () => {
@@ -421,7 +461,7 @@ test('Past the budget a new commit is refused rather than an old one forgotten, 
 	expect(group.commit('erin', 4, 'gi5', 2003 + UNDO_WINDOW_MS)).toEqual({ accepted: true, epoch: 5 });
 });
 
-test('A founder that leaves frees the role also for a founder barred before it', () => {
+test('A founder whose time ran out founds again when nobody else is waiting', () => {
 	const group = new MlsGroup();
 
 	expect(group.join('alice', 1000)).toEqual({ role: 'founder' });
@@ -431,4 +471,6 @@ test('A founder that leaves frees the role also for a founder barred before it',
 	group.removePeer('bob', 1000 + FOUNDER_TIMEOUT_MS + 2);
 
 	expect(group.join('alice', 1000 + FOUNDER_TIMEOUT_MS + 3)).toEqual({ role: 'founder' });
+	expect(group.join('carol', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 3)).toEqual({ role: 'founder' });
+	expect(group.join('alice', 1000 + (3 * FOUNDER_TIMEOUT_MS) + 3)).toEqual({ role: 'founder' });
 });

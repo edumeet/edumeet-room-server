@@ -5,6 +5,7 @@ const logger = new Logger('MlsGroup');
 export const FOUNDER_TIMEOUT_MS = 10_000;
 export const JOINER_TIMEOUT_MS = 5_000;
 export const WAIT_RETRY_MS = 500;
+export const WAITER_STALE_MS = 2_000;
 export const DEPARTURE_COMMIT_MS = 60_000;
 export const UNDO_WINDOW_MS = 30_000;
 export const UNDO_BUDGET_BYTES = 32 * 1024 * 1024;
@@ -26,7 +27,8 @@ export type RejectResult = { rolledBack: boolean; epoch: number };
 // catch up from the winner.
 //
 // The first peer to ask is told to found the group; until it publishes the initial GroupInfo, or
-// disappears, or times out, later peers are told to wait and ask again. Once the group exists,
+// disappears, or times out, later peers are told to wait and ask again. Then the peer that has
+// waited longest takes over, so that nobody goes ahead with a new connection. Once the group exists,
 // joiners are admitted one at a time for the same reason: every external commit is built on the
 // current GroupInfo, so two joiners handed the same one would race and all but one would have to
 // start over, which in a room where two hundred people arrive together is quadratic work and a
@@ -67,9 +69,12 @@ export class MlsGroup {
 	// back for an honest member to remove the leaver with; without the bar the same participant
 	// could take it again at once, and offer an unusable commit to everyone in a loop.
 	readonly #barred = new Map<string, number>();
-	// Founders whose time ran out before they published; none of them founds again until a group
-	// exists, or two peers could pass the role back and forth and the room would never get one.
+	// Founders whose time ran out before they published; while another peer waits, none of them
+	// founds again, or two peers could pass the role back and forth and the room would never get one.
 	readonly #timedOutFounders = new Set<string>();
+	// Peers that asked to found, in the order they first asked, with when they last asked. A peer
+	// that stopped asking does not hold the others up.
+	readonly #waiting = new Map<string, number>();
 
 	public get exists(): boolean {
 		return this.#groupInfo !== undefined;
@@ -116,14 +121,16 @@ export class MlsGroup {
 			return { role: 'joiner', epoch: this.#epoch, groupInfo: this.#groupInfo };
 		}
 
+		this.#waiting.set(peerId, now);
+
 		if (this.#founder && this.#founder.peerId !== peerId && now - this.#founder.since < FOUNDER_TIMEOUT_MS)
 			return { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
-
-		if (this.#timedOutFounders.has(peerId)) return { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
 
 		// Asking again does not extend the founder's time, or a founder that never publishes would
 		// keep everyone else waiting for as long as it keeps asking.
 		if (this.#founder?.peerId !== peerId) {
+			if (this.#nextFounder(now) !== peerId) return { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
+
 			if (this.#founder) this.#timedOutFounders.add(this.#founder.peerId);
 
 			logger.debug('join() founder chosen [peerId: %s]', peerId);
@@ -132,6 +139,19 @@ export class MlsGroup {
 		}
 
 		return { role: 'founder' };
+	}
+
+	#nextFounder(now: number): string | undefined {
+		let timedOut: string | undefined;
+
+		for (const [ id, asked ] of this.#waiting) {
+			if (id === this.#founder?.peerId || now - asked >= WAITER_STALE_MS) continue;
+			if (!this.#timedOutFounders.has(id)) return id;
+
+			timedOut ??= id;
+		}
+
+		return timedOut;
 	}
 
 	// Only a founding: once the group exists, a GroupInfo comes with the commit that made its epoch,
@@ -144,6 +164,7 @@ export class MlsGroup {
 		this.#groupInfo = groupInfo;
 		this.#founder = undefined;
 		this.#timedOutFounders.clear();
+		this.#waiting.clear();
 		this.#members.add(peerId);
 
 		logger.debug('publish() group founded [peerId: %s, epoch: %s]', peerId, epoch);
@@ -283,12 +304,9 @@ export class MlsGroup {
 
 		for (const reports of this.#rejects.values()) reports.delete(peerId);
 
-		// A founder that leaves frees the role for everyone, also for a founder that timed out before
-		// it and may be the only one left.
-		if (this.#founder?.peerId === peerId) {
-			this.#founder = undefined;
-			this.#timedOutFounders.clear();
-		}
+		this.#waiting.delete(peerId);
+
+		if (this.#founder?.peerId === peerId) this.#founder = undefined;
 		if (this.#joiner?.peerId === peerId) this.#joiner = undefined;
 	}
 
@@ -306,5 +324,6 @@ export class MlsGroup {
 		this.#rejects.clear();
 		this.#barred.clear();
 		this.#timedOutFounders.clear();
+		this.#waiting.clear();
 	}
 }
