@@ -19,13 +19,14 @@ test('The first peer to ask founds the group and later peers wait until it has p
 	expect(group.join('bob', 1002)).toEqual({ role: 'joiner', epoch: 0, groupInfo: 'gi-alice' });
 });
 
-test('A founder that asks again keeps its role and its deadline restarts, and a founder that never publishes times out', () => {
+test('A founder that asks again keeps its role but gets no more time, and a founder that never publishes times out', () => {
 	const group = new MlsGroup();
 
 	expect(group.join('alice', 1000)).toEqual({ role: 'founder' });
 	expect(group.join('alice', 1500)).toEqual({ role: 'founder' });
-	expect(group.join('bob', 1500 + FOUNDER_TIMEOUT_MS - 1)).toEqual({ role: 'wait', retryAfterMs: expect.any(Number) });
-	expect(group.join('bob', 1500 + FOUNDER_TIMEOUT_MS)).toEqual({ role: 'founder' });
+	expect(group.join('alice', 1000 + FOUNDER_TIMEOUT_MS - 2)).toEqual({ role: 'founder' });
+	expect(group.join('bob', 1000 + FOUNDER_TIMEOUT_MS - 1)).toEqual({ role: 'wait', retryAfterMs: expect.any(Number) });
+	expect(group.join('bob', 1000 + FOUNDER_TIMEOUT_MS)).toEqual({ role: 'founder' });
 	expect(group.founder).toBe('bob');
 
 	expect(group.publish('alice', 0, 'gi-alice')).toBe(false);
@@ -181,4 +182,22 @@ test('Each member that leaves lets one commit through, for DEPARTURE_COMMIT_MS',
 	group.removePeer('z', 3000);
 
 	expect(group.commit('bob', 2, 'gi3', 3000 + DEPARTURE_COMMIT_MS)).toEqual({ accepted: false, epoch: 2 });
+});
+
+test('A GroupInfo or commit of another group never replaces the group\'s state', () => {
+	const group = new MlsGroup();
+
+	group.join('alice', 1000);
+	expect(group.publish('alice', 0, 'gi0', 'group-a')).toBe(true);
+	expect(group.publish('alice', 0, 'gi0-b', 'group-b')).toBe(false);
+	expect(group.publish('alice', 0, 'gi0-again', 'group-a')).toBe(true);
+
+	group.join('bob', 2000);
+	expect(group.commit('bob', 0, 'gi1-b', 2001, 'group-b')).toEqual({ accepted: false, epoch: 0 });
+	expect(group.commit('bob', 0, 'gi1', 2002, 'group-a')).toEqual({ accepted: true, epoch: 1 });
+	expect(group.join('carol', 3000)).toEqual({ role: 'joiner', epoch: 1, groupInfo: 'gi1' });
+
+	group.reset();
+	group.join('dave', 4000);
+	expect(group.publish('dave', 0, 'gi0-b', 'group-b')).toBe(true);
 });

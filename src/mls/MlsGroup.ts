@@ -15,10 +15,12 @@ export type JoinInfo =
 export type CommitResult = { accepted: boolean; epoch: number };
 
 // The room server's share of an MLS group: it orders commits and hands newcomers the current
-// GroupInfo. It never holds a secret and never decodes an MLS message. Everything it stores is
-// opaque base64 handed to it by the members, and its one rule is the epoch check, which is what
-// makes two members committing at once safe: the first commit built on the current epoch wins,
-// the rest are refused and their senders catch up from the winner.
+// GroupInfo. It never holds a secret. What it stores is base64 handed to it by the members, of
+// which the caller reads only the public header (mlsHeader.ts) to pass on the group id, so that a
+// message of another group, or one that is no MLS message at all, never replaces the group's
+// state. Its main rule is the epoch check, which is what makes two members committing at once
+// safe: the first commit built on the current epoch wins, the rest are refused and their senders
+// catch up from the winner.
 //
 // The first peer to ask is told to found the group; until it publishes the initial GroupInfo, or
 // disappears, or times out, later peers are told to wait and ask again. Once the group exists,
@@ -35,6 +37,7 @@ export type CommitResult = { accepted: boolean; epoch: number };
 // removal is on its way need a commit of their own.
 export class MlsGroup {
 	#epoch?: number;
+	#groupId?: string;
 	#groupInfo?: string;
 	#founder?: { peerId: string; since: number };
 	#joiner?: { peerId: string; since: number };
@@ -79,19 +82,23 @@ export class MlsGroup {
 		if (this.#founder && this.#founder.peerId !== peerId && now - this.#founder.since < FOUNDER_TIMEOUT_MS)
 			return { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
 
-		if (this.#founder?.peerId !== peerId)
+		// Asking again does not extend the founder's time, or a founder that never publishes would
+		// keep everyone else waiting for as long as it keeps asking.
+		if (this.#founder?.peerId !== peerId) {
 			logger.debug('join() founder chosen [peerId: %s]', peerId);
 
-		this.#founder = { peerId, since: now };
+			this.#founder = { peerId, since: now };
+		}
 
 		return { role: 'founder' };
 	}
 
-	public publish(peerId: string, epoch: number, groupInfo: string): boolean {
+	public publish(peerId: string, epoch: number, groupInfo: string, groupId?: string): boolean {
 		if (!this.exists) {
 			if (this.#founder?.peerId !== peerId || epoch !== 0) return false;
 
 			this.#epoch = epoch;
+			this.#groupId = groupId;
 			this.#groupInfo = groupInfo;
 			this.#founder = undefined;
 			this.#committer = peerId;
@@ -102,15 +109,21 @@ export class MlsGroup {
 		}
 
 		// A GroupInfo describes the epoch its committer produced; nobody else gets to restate it.
-		if (epoch !== this.#epoch || peerId !== this.#committer) return false;
+		if (epoch !== this.#epoch || peerId !== this.#committer || groupId !== this.#groupId) return false;
 
 		this.#groupInfo = groupInfo;
 
 		return true;
 	}
 
-	public commit(peerId: string, epoch: number, groupInfo: string, now = Date.now()): CommitResult {
+	public commit(peerId: string, epoch: number, groupInfo: string, now = Date.now(), groupId?: string): CommitResult {
 		if (!this.exists || this.#epoch === undefined) return { accepted: false, epoch: -1 };
+
+		if (groupId !== this.#groupId) {
+			logger.debug('commit() refused, another group [peerId: %s, epoch: %s]', peerId, epoch);
+
+			return { accepted: false, epoch: this.#epoch };
+		}
 
 		if (epoch !== this.#epoch) {
 			logger.debug('commit() refused, stale epoch [peerId: %s, epoch: %s, current: %s]', peerId, epoch, this.#epoch);
@@ -156,6 +169,7 @@ export class MlsGroup {
 
 	public reset(): void {
 		this.#epoch = undefined;
+		this.#groupId = undefined;
 		this.#groupInfo = undefined;
 		this.#founder = undefined;
 		this.#joiner = undefined;
