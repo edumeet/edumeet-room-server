@@ -129,7 +129,7 @@ export const createMlsMiddleware = ({ room }: { room: Room; }): Middleware<PeerC
 				}
 
 				if (result.accepted) {
-					room.notifyPeers('mlsCommit', { fromPeerId: peer.id, epoch: result.epoch, commit }, peer);
+					room.notifyPeers('mlsCommit', { fromPeerId: peer.id, epoch: result.epoch, seq: group.lastCommitSeq, commit }, peer);
 
 					if (welcome) {
 						for (const id of new Set(welcomeTo as string[])) {
@@ -148,11 +148,11 @@ export const createMlsMiddleware = ({ room }: { room: Room; }): Middleware<PeerC
 			}
 
 			case 'mlsReject': {
-				const { epoch } = data;
+				const { seq } = data;
 
-				if (!isEpoch(epoch)) throw new Error('invalid reject');
+				if (!isEpoch(seq)) throw new Error('invalid reject');
 
-				const result = group.reject(peer.id, epoch);
+				const result = group.reject(peer.id, seq);
 
 				if (result.rolledBack) room.notifyPeers('mlsRollback', { epoch: result.epoch }, peer);
 

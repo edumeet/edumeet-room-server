@@ -99,7 +99,7 @@ test('An accepted commit is relayed to everyone else with the server-stamped sen
 	});
 
 	expect(context.response).toEqual({ accepted: true, epoch: 1 });
-	expect(room.notifyPeers).toHaveBeenCalledWith('mlsCommit', { fromPeerId: 'alice', epoch: 1, commit: mls.externalCommit0 }, peers.get('alice'));
+	expect(room.notifyPeers).toHaveBeenCalledWith('mlsCommit', { fromPeerId: 'alice', epoch: 1, seq: 1, commit: mls.externalCommit0 }, peers.get('alice'));
 	expect(peers.get('carol')?.notify).toHaveBeenCalledWith({ method: 'mlsWelcome', data: { fromPeerId: 'alice', epoch: 1, welcome: 'w1' } });
 	expect(peers.get('bob')?.notify).not.toHaveBeenCalled();
 	expect((await run('bob', 'mlsJoin')).response).toEqual({ role: 'joiner', epoch: 1, groupInfo: mls.gi1 });
@@ -406,6 +406,7 @@ test('Junk, or a GroupInfo of another group or epoch, neither founds the group n
 	expect((await run('alice', 'mlsGroupInfo', { epoch: 0, groupInfo: mls.gi0 })).response).toEqual({ accepted: true, epoch: 0 });
 
 	expect((await run('alice', 'mlsGroupInfo', { epoch: 0, groupInfo: mls.otherGi0 })).response).toEqual({ accepted: false, epoch: 0 });
+	expect((await run('alice', 'mlsGroupInfo', { epoch: 0, groupInfo: mls.gi0 })).response).toEqual({ accepted: false, epoch: 0 });
 	expect((await run('bob', 'mlsJoin')).response).toEqual({ role: 'joiner', epoch: 0, groupInfo: mls.gi0 });
 });
 
@@ -415,6 +416,16 @@ describe('a commit that the members cannot apply', () => {
 		const bytes = Buffer.from(b64, 'base64');
 
 		bytes[bytes.length - 1] ^= 0xff;
+
+		return bytes.toString('base64');
+	};
+
+	// The same messages for a later epoch: the epoch sits after the 6-byte group id 'room-a', at byte
+	// 11 of a PrivateMessage and byte 15 of a GroupInfo.
+	const atEpoch = (b64: string, offset: number, epoch: number): string => {
+		const bytes = Buffer.from(b64, 'base64');
+
+		bytes.writeBigUInt64BE(BigInt(epoch), offset);
 
 		return bytes.toString('base64');
 	};
@@ -437,22 +448,36 @@ describe('a commit that the members cannot apply', () => {
 	test('is undone once more than half of the other members report it, and everyone hears of it', async () => {
 		const { room, peers, run } = await brokenAtEpochTwo();
 
-		expect((await run('alice', 'mlsReject', { epoch: 2 })).response).toEqual({ rolledBack: false, epoch: 2 });
+		expect((await run('alice', 'mlsReject', { epoch: 2, seq: 2 })).response).toEqual({ rolledBack: false, epoch: 2 });
 		expect(room.notifyPeers).not.toHaveBeenCalled();
-		expect((await run('bob', 'mlsReject', { epoch: 2 })).response).toEqual({ rolledBack: true, epoch: 1 });
+		expect((await run('bob', 'mlsReject', { epoch: 2, seq: 2 })).response).toEqual({ rolledBack: true, epoch: 1 });
 		expect(room.notifyPeers).toHaveBeenCalledWith('mlsRollback', { epoch: 1 }, peers.get('bob'));
 		expect((await run('dave', 'mlsEpoch')).response).toEqual({ epoch: 1 });
 		expect((await run('dave', 'mlsJoin')).response).toEqual({ role: 'joiner', epoch: 1, groupInfo: mls.gi1 });
 	});
 
-	test('is not undone by its sender, by someone outside the group, or for another epoch', async () => {
+	test('is not undone by its sender, by someone outside the group, or by reports of another commit', async () => {
 		const { room, run } = await brokenAtEpochTwo();
 
-		expect((await run('carol', 'mlsReject', { epoch: 2 })).response).toEqual({ rolledBack: false, epoch: 2 });
-		expect((await run('dave', 'mlsReject', { epoch: 2 })).response).toEqual({ rolledBack: false, epoch: 2 });
-		expect((await run('alice', 'mlsReject', { epoch: 1 })).response).toEqual({ rolledBack: false, epoch: 2 });
-		await expect(run('alice', 'mlsReject', { epoch: 'two' })).rejects.toThrow('invalid reject');
+		expect((await run('carol', 'mlsReject', { epoch: 2, seq: 2 })).response).toEqual({ rolledBack: false, epoch: 2 });
+		expect((await run('dave', 'mlsReject', { epoch: 2, seq: 2 })).response).toEqual({ rolledBack: false, epoch: 2 });
+		expect((await run('alice', 'mlsReject', { epoch: 1, seq: 1 })).response).toEqual({ rolledBack: false, epoch: 2 });
+		await expect(run('alice', 'mlsReject', { epoch: 2, seq: 'two' })).rejects.toThrow('invalid reject');
 		expect(room.notifyPeers).not.toHaveBeenCalled();
+	});
+
+	test('is undone together with a second one sent right after it, the second with a broken GroupInfo', async () => {
+		const { room, peers, run } = await brokenAtEpochTwo();
+
+		expect((await run('carol', 'mlsJoin')).response).toMatchObject({ role: 'joiner', epoch: 2 });
+		expect((await run('carol', 'mlsCommit', {
+			epoch: 2, commit: broken(atEpoch(mls.removalCommit1, 11, 2)), groupInfo: broken(atEpoch(mls.gi2, 15, 3)),
+		})).response).toEqual({ accepted: true, epoch: 3 });
+
+		expect((await run('alice', 'mlsReject', { epoch: 2, seq: 2 })).response).toEqual({ rolledBack: false, epoch: 3 });
+		expect((await run('bob', 'mlsReject', { epoch: 2, seq: 2 })).response).toEqual({ rolledBack: true, epoch: 1 });
+		expect(room.notifyPeers).toHaveBeenCalledWith('mlsRollback', { epoch: 1 }, peers.get('bob'));
+		expect((await run('dave', 'mlsJoin')).response).toEqual({ role: 'joiner', epoch: 1, groupInfo: mls.gi1 });
 	});
 });
 
