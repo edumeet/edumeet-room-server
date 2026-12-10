@@ -77,7 +77,7 @@ test('The first peer to join founds the group, the next waits, and after the fou
 	const { run } = setup();
 
 	expect((await run('alice', 'mlsJoin')).response).toEqual({ role: 'founder' });
-	expect((await run('bob', 'mlsJoin')).response).toEqual({ role: 'wait', retryAfterMs: expect.any(Number) });
+	expect((await run('bob', 'mlsJoin')).response).toEqual({ role: 'wait', retryAfterMs: expect.any(Number), founding: true });
 
 	const published = await run('alice', 'mlsGroupInfo', { epoch: 0, groupInfo: mls.gi0 });
 
@@ -402,7 +402,7 @@ test('Junk, or a GroupInfo of another group or epoch, neither founds the group n
 	for (const groupInfo of [ 'gi0', mls.gi1, mls.externalCommit0 ])
 		expect((await run('alice', 'mlsGroupInfo', { epoch: 0, groupInfo })).response).toEqual({ accepted: false, epoch: -1 });
 
-	expect((await run('bob', 'mlsJoin')).response).toEqual({ role: 'wait', retryAfterMs: expect.any(Number) });
+	expect((await run('bob', 'mlsJoin')).response).toEqual({ role: 'wait', retryAfterMs: expect.any(Number), founding: true });
 	expect((await run('alice', 'mlsGroupInfo', { epoch: 0, groupInfo: mls.gi0 })).response).toEqual({ accepted: true, epoch: 0 });
 
 	expect((await run('alice', 'mlsGroupInfo', { epoch: 0, groupInfo: mls.otherGi0 })).response).toEqual({ accepted: false, epoch: 0 });

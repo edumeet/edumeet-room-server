@@ -4,7 +4,7 @@ test('The first peer to ask founds the group and later peers wait until it has p
 	const group = new MlsGroup();
 
 	expect(group.join('alice', 1000)).toEqual({ role: 'founder' });
-	expect(group.join('bob', 1001)).toEqual({ role: 'wait', retryAfterMs: expect.any(Number) });
+	expect(group.join('bob', 1001)).toEqual({ role: 'wait', retryAfterMs: expect.any(Number), founding: true });
 	expect(group.founder).toBe('alice');
 
 	expect(group.publish('bob', 0, 'gi-bob')).toBe(false);
@@ -25,7 +25,7 @@ test('A founder that asks again keeps its role but gets no more time, and a foun
 	expect(group.join('alice', 1000)).toEqual({ role: 'founder' });
 	expect(group.join('alice', 1500)).toEqual({ role: 'founder' });
 	expect(group.join('alice', 1000 + FOUNDER_TIMEOUT_MS - 2)).toEqual({ role: 'founder' });
-	expect(group.join('bob', 1000 + FOUNDER_TIMEOUT_MS - 1)).toEqual({ role: 'wait', retryAfterMs: expect.any(Number) });
+	expect(group.join('bob', 1000 + FOUNDER_TIMEOUT_MS - 1)).toEqual({ role: 'wait', retryAfterMs: expect.any(Number), founding: true });
 	expect(group.join('bob', 1000 + FOUNDER_TIMEOUT_MS)).toEqual({ role: 'founder' });
 	expect(group.founder).toBe('bob');
 
@@ -201,7 +201,7 @@ test('A GroupInfo or commit of another group never replaces the group\'s state',
 
 test('When the founder runs out of time the peer that has waited longest takes over, not a newer one that asks first', () => {
 	const group = new MlsGroup();
-	const wait = { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
+	const wait = { role: 'wait', retryAfterMs: WAIT_RETRY_MS, founding: true };
 
 	expect(group.join('alice', 1000)).toEqual({ role: 'founder' });
 	expect(group.join('bob', 1001)).toEqual(wait);
@@ -224,7 +224,7 @@ test('When the founder runs out of time the peer that has waited longest takes o
 
 test('A founder whose time ran out does not found again while another peer waits, so two peers cannot pass the role around', () => {
 	const group = new MlsGroup();
-	const wait = { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
+	const wait = { role: 'wait', retryAfterMs: WAIT_RETRY_MS, founding: true };
 
 	expect(group.join('alice', 1000)).toEqual({ role: 'founder' });
 	expect(group.join('bob', 1000 + FOUNDER_TIMEOUT_MS)).toEqual({ role: 'founder' });
@@ -238,7 +238,7 @@ test('A founder whose time ran out does not found again while another peer waits
 
 test('A peer that stopped asking does not hold up those still waiting, and keeps its place when it asks again', () => {
 	const group = new MlsGroup();
-	const wait = { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
+	const wait = { role: 'wait', retryAfterMs: WAIT_RETRY_MS, founding: true };
 
 	expect(group.join('alice', 1000)).toEqual({ role: 'founder' });
 	expect(group.join('bob', 1001)).toEqual(wait);
@@ -351,7 +351,48 @@ test('Late reports of an undone commit do not count against the commit made agai
 	expect(group.epoch).toBe(5);
 });
 
-test('One member alone cannot undo a commit the others applied', () => {
+test('Only members that were there for a commit report it and count, not those that joined on top of it', () => {
+	const group = new MlsGroup();
+
+	group.join('alice', 1000);
+	group.publish('alice', 0, 'gi0');
+
+	for (const [ i, peer ] of [ 'bob', 'carol' ].entries()) {
+		group.join(peer, 1001 + (2 * i));
+		group.commit(peer, i, `gi${i + 1}`, 1002 + (2 * i));
+	}
+
+	group.join('mallory', 2000);
+	expect(group.commit('mallory', 2, 'nobody can apply this', 2001)).toEqual({ accepted: true, epoch: 3 });
+
+	const junk = group.lastCommitSeq;
+
+	for (const [ i, peer ] of [ 'dave', 'erin', 'frank' ].entries()) {
+		group.join(peer, 2002 + (2 * i));
+		group.commit(peer, 3 + i, `gi${4 + i}`, 2003 + (2 * i));
+	}
+
+	expect(group.reject('dave', junk, 2010)).toEqual({ rolledBack: false, epoch: 6 });
+	expect(group.reject('alice', junk, 2010)).toEqual({ rolledBack: false, epoch: 6 });
+	expect(group.reject('bob', junk, 2011)).toEqual({ rolledBack: true, epoch: 2 });
+});
+
+test('Whoever founds a group cannot undo, alone, the commits that add the others', () => {
+	const group = new MlsGroup();
+
+	group.join('mallory', 1000);
+	group.publish('mallory', 0, 'gi0');
+	group.join('alice', 1001);
+	expect(group.commit('alice', 0, 'gi1', 1002)).toEqual({ accepted: true, epoch: 1 });
+	expect(group.reject('mallory', group.lastCommitSeq, 1003)).toEqual({ rolledBack: false, epoch: 1 });
+
+	group.join('bob', 1004);
+	expect(group.commit('bob', 1, 'gi2', 1005)).toEqual({ accepted: true, epoch: 2 });
+	expect(group.reject('mallory', group.lastCommitSeq, 1006)).toEqual({ rolledBack: false, epoch: 2 });
+	expect(group.join('carol', 1007)).toEqual({ role: 'joiner', epoch: 2, groupInfo: 'gi2' });
+});
+
+test('One member alone cannot undo a commit, not even as the only other member left', () => {
 	const group = new MlsGroup();
 
 	group.join('alice', 1000);
@@ -365,7 +406,7 @@ test('One member alone cannot undo a commit the others applied', () => {
 
 	expect(group.reject('alice', seq, 1005)).toEqual({ rolledBack: false, epoch: 2 });
 	group.removePeer('bob', 1006);
-	expect(group.reject('alice', seq, 1007)).toEqual({ rolledBack: true, epoch: 1 });
+	expect(group.reject('alice', seq, 1007)).toEqual({ rolledBack: false, epoch: 2 });
 });
 
 test('An undone removal gets its departure back with a fresh date, so it can be committed again at the end of its time', () => {
@@ -466,7 +507,7 @@ test('A founder whose time ran out founds again when nobody else is waiting', ()
 
 	expect(group.join('alice', 1000)).toEqual({ role: 'founder' });
 	expect(group.join('bob', 1000 + FOUNDER_TIMEOUT_MS)).toEqual({ role: 'founder' });
-	expect(group.join('alice', 1000 + FOUNDER_TIMEOUT_MS + 1)).toEqual({ role: 'wait', retryAfterMs: expect.any(Number) });
+	expect(group.join('alice', 1000 + FOUNDER_TIMEOUT_MS + 1)).toEqual({ role: 'wait', retryAfterMs: expect.any(Number), founding: true });
 
 	group.removePeer('bob', 1000 + FOUNDER_TIMEOUT_MS + 2);
 

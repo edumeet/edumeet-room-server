@@ -13,7 +13,7 @@ export const UNDO_BUDGET_BYTES = 32 * 1024 * 1024;
 export type JoinInfo =
 	| { role: 'founder' }
 	| { role: 'joiner'; epoch: number; groupInfo: string }
-	| { role: 'wait'; retryAfterMs: number };
+	| { role: 'wait'; retryAfterMs: number; founding?: true };
 
 export type CommitResult = { accepted: boolean; epoch: number };
 export type RejectResult = { rolledBack: boolean; epoch: number };
@@ -43,10 +43,10 @@ export type RejectResult = { rolledBack: boolean; epoch: number };
 //
 // The header check cannot tell a well-formed commit from one whose body nobody can apply. Every
 // commit taken gets a sequence number that goes out with it, and members that cannot apply a
-// commit report that number. Once more than half of the other members have, the commit is undone
-// together with every commit built on it: the epoch and GroupInfo go back to what they were before
-// it, so one participant cannot lock everyone out of the group, not even with several commits in a
-// row. Every commit of the last UNDO_WINDOW_MS can be undone this way. What they replaced is never
+// commit report that number. Once at least two and more than half of the members that were there
+// for it have, the commit is undone together with every commit built on it: the epoch and GroupInfo
+// go back to what they were before it, so one participant cannot lock everyone out of the group,
+// not even with several commits in a row. Every commit of the last UNDO_WINDOW_MS can be undone this way. What they replaced is never
 // dropped to make room, or a burst of commits would push the reported one out before the reports
 // arrive: past UNDO_BUDGET_BYTES, a new commit is refused instead.
 export class MlsGroup {
@@ -58,8 +58,9 @@ export class MlsGroup {
 	// When members left, oldest first; each lets one commit through.
 	#departures: number[] = [];
 	#keyPackages = new Map<string, string>();
-	// Peers whose founding or commit was taken, while they are here.
-	readonly #members = new Set<string>();
+	// Peers whose founding or commit was taken, while they are here, each with the number of the last
+	// commit before it: only members that were there for a commit can report it, and only they count.
+	readonly #members = new Map<string, number>();
 	// What each recent commit replaced, oldest first, to undo it and the commits built on it.
 	#history: { seq: number; committer: string; epoch: number; groupInfo: string; departure: boolean; newMember: boolean; at: number }[] = [];
 	#historyBytes = 0;
@@ -124,12 +125,12 @@ export class MlsGroup {
 		this.#waiting.set(peerId, now);
 
 		if (this.#founder && this.#founder.peerId !== peerId && now - this.#founder.since < FOUNDER_TIMEOUT_MS)
-			return { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
+			return { role: 'wait', retryAfterMs: WAIT_RETRY_MS, founding: true };
 
 		// Asking again does not extend the founder's time, or a founder that never publishes would
 		// keep everyone else waiting for as long as it keeps asking.
 		if (this.#founder?.peerId !== peerId) {
-			if (this.#nextFounder(now) !== peerId) return { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
+			if (this.#nextFounder(now) !== peerId) return { role: 'wait', retryAfterMs: WAIT_RETRY_MS, founding: true };
 
 			if (this.#founder) this.#timedOutFounders.add(this.#founder.peerId);
 
@@ -165,7 +166,7 @@ export class MlsGroup {
 		this.#founder = undefined;
 		this.#timedOutFounders.clear();
 		this.#waiting.clear();
-		this.#members.add(peerId);
+		this.#members.set(peerId, this.#seq);
 
 		logger.debug('publish() group founded [peerId: %s, epoch: %s]', peerId, epoch);
 
@@ -230,7 +231,7 @@ export class MlsGroup {
 
 		this.#epoch = epoch + 1;
 		this.#groupInfo = groupInfo;
-		this.#members.add(peerId);
+		if (!this.#members.has(peerId)) this.#members.set(peerId, this.#seq);
 
 		if (joining) this.#joiner = undefined;
 		else this.#departures.shift();
@@ -246,16 +247,17 @@ export class MlsGroup {
 		const index = this.#history.findIndex((entry) => entry.seq === seq);
 		const reported = this.#history[index];
 
-		if (!reported || peerId === reported.committer || !this.#members.has(peerId)) return { rolledBack: false, epoch: current };
+		if (!reported || peerId === reported.committer || !((this.#members.get(peerId) ?? seq) < seq)) return { rolledBack: false, epoch: current };
 
 		const reports = this.#rejects.get(seq) ?? new Set<string>();
 
 		reports.add(peerId);
 		this.#rejects.set(seq, reports);
 
-		const others = [ ...this.#members ].filter((id) => id !== reported.committer).length;
+		const others = [ ...this.#members ].filter(([ id, since ]) => id !== reported.committer && since < seq).length;
 
-		if (reports.size * 2 <= others) return { rolledBack: false, epoch: current };
+		// At least two, or whoever founds a group could undo, alone, every commit that adds someone to it.
+		if (reports.size < 2 || reports.size * 2 <= others) return { rolledBack: false, epoch: current };
 
 		logger.debug('reject() commit undone [committer: %s, seq: %s, epoch: %s, back to: %s]', reported.committer, seq, current, reported.epoch);
 
