@@ -6,8 +6,8 @@ export const FOUNDER_TIMEOUT_MS = 10_000;
 export const JOINER_TIMEOUT_MS = 5_000;
 export const WAIT_RETRY_MS = 500;
 export const DEPARTURE_COMMIT_MS = 60_000;
-export const UNDO_HISTORY = 16;
-export const UNDO_WINDOW_MS = 60_000;
+export const UNDO_WINDOW_MS = 30_000;
+export const UNDO_BUDGET_BYTES = 32 * 1024 * 1024;
 
 export type JoinInfo =
 	| { role: 'founder' }
@@ -44,7 +44,9 @@ export type RejectResult = { rolledBack: boolean; epoch: number };
 // commit report that number. Once more than half of the other members have, the commit is undone
 // together with every commit built on it: the epoch and GroupInfo go back to what they were before
 // it, so one participant cannot lock everyone out of the group, not even with several commits in a
-// row. The last UNDO_HISTORY commits of the last UNDO_WINDOW_MS can be undone this way.
+// row. Every commit of the last UNDO_WINDOW_MS can be undone this way. What they replaced is never
+// dropped to make room, or a burst of commits would push the reported one out before the reports
+// arrive: past UNDO_BUDGET_BYTES, a new commit is refused instead.
 export class MlsGroup {
 	#epoch?: number;
 	#groupId?: string;
@@ -58,8 +60,13 @@ export class MlsGroup {
 	readonly #members = new Set<string>();
 	// What each recent commit replaced, oldest first, to undo it and the commits built on it.
 	#history: { seq: number; committer: string; epoch: number; groupInfo: string; departure: boolean; newMember: boolean; at: number }[] = [];
+	#historyBytes = 0;
 	#seq = 0;
 	readonly #rejects = new Map<number, Set<string>>();
+	// Until when each committer of an undone commit may not use a departure. The departure goes
+	// back for an honest member to remove the leaver with; without the bar the same participant
+	// could take it again at once, and offer an unusable commit to everyone in a loop.
+	readonly #barred = new Map<string, number>();
 	// Founders whose time ran out before they published; none of them founds again until a group
 	// exists, or two peers could pass the role back and forth and the room would never get one.
 	readonly #timedOutFounders = new Set<string>();
@@ -84,17 +91,25 @@ export class MlsGroup {
 		return this.#joiner !== undefined && this.#joiner.peerId !== peerId && now - this.#joiner.since < JOINER_TIMEOUT_MS;
 	}
 
+	// Past the budget a joiner is told to wait rather than have its commit refused: the client gives
+	// up after a number of refusals, but waits as long as it takes the window to move on.
+	#full(now: number): boolean {
+		this.#prune(now);
+
+		return this.#historyBytes + (this.#groupInfo?.length ?? 0) > UNDO_BUDGET_BYTES;
+	}
+
 	// How long the GroupInfo is that join() would answer this peer with now; 0 when it
 	// would answer something else. For the caller to limit how often it is handed out.
 	public joinAnswerLength(peerId: string, now = Date.now()): number {
-		if (this.#epoch === undefined || this.#groupInfo === undefined || this.#joinerBusy(peerId, now)) return 0;
+		if (this.#epoch === undefined || this.#groupInfo === undefined || this.#joinerBusy(peerId, now) || this.#full(now)) return 0;
 
 		return this.#groupInfo.length;
 	}
 
 	public join(peerId: string, now = Date.now()): JoinInfo {
 		if (this.#epoch !== undefined && this.#groupInfo !== undefined) {
-			if (this.#joinerBusy(peerId, now)) return { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
+			if (this.#joinerBusy(peerId, now) || this.#full(now)) return { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
 
 			if (this.#joiner?.peerId !== peerId) this.#joiner = { peerId, since: now };
 
@@ -149,7 +164,7 @@ export class MlsGroup {
 
 		while (this.#departures.length > 0 && now - this.#departures[0] >= DEPARTURE_COMMIT_MS) this.#departures.shift();
 
-		if (this.#joiner?.peerId !== peerId && this.#departures.length === 0) {
+		if (this.#joiner?.peerId !== peerId && (this.#departures.length === 0 || (this.#barred.get(peerId) ?? 0) > now)) {
 			logger.debug('commit() refused, no turn to join and nobody left [peerId: %s, epoch: %s]', peerId, epoch);
 
 			return { accepted: false, epoch: this.#epoch };
@@ -169,18 +184,28 @@ export class MlsGroup {
 			return { accepted: false, epoch };
 		}
 
+		this.#prune(now);
+
+		const replaced = this.#groupInfo as string;
+
+		if (this.#historyBytes + replaced.length > UNDO_BUDGET_BYTES) {
+			logger.debug('commit() refused, too much to undo already [peerId: %s, epoch: %s]', peerId, epoch);
+
+			return { accepted: false, epoch };
+		}
+
 		const joining = this.#joiner?.peerId === peerId;
 
 		this.#history.push({
 			seq: ++this.#seq,
 			committer: peerId,
 			epoch,
-			groupInfo: this.#groupInfo as string,
+			groupInfo: replaced,
 			departure: !joining,
 			newMember: !this.#members.has(peerId),
 			at: now,
 		});
-		this.#prune(now);
+		this.#historyBytes += replaced.length;
 
 		this.#epoch = epoch + 1;
 		this.#groupInfo = groupInfo;
@@ -219,20 +244,25 @@ export class MlsGroup {
 			if (undone.departure) this.#departures.push(now);
 			if (undone.newMember) this.#members.delete(undone.committer);
 
+			this.#historyBytes -= undone.groupInfo.length;
 			this.#rejects.delete(undone.seq);
 		}
 
 		this.#epoch = reported.epoch;
 		this.#groupInfo = reported.groupInfo;
+		this.#barred.set(reported.committer, now + UNDO_WINDOW_MS);
 
 		return { rolledBack: true, epoch: reported.epoch };
 	}
 
 	#prune(now: number): void {
-		while (this.#history.length > 0 && (this.#history.length > UNDO_HISTORY || now - this.#history[0].at >= UNDO_WINDOW_MS)) {
+		while (this.#history.length > 0 && now - this.#history[0].at >= UNDO_WINDOW_MS) {
 			const dropped = this.#history.shift();
 
-			if (dropped) this.#rejects.delete(dropped.seq);
+			if (dropped) {
+				this.#historyBytes -= dropped.groupInfo.length;
+				this.#rejects.delete(dropped.seq);
+			}
 		}
 	}
 
@@ -248,6 +278,8 @@ export class MlsGroup {
 		this.#keyPackages.delete(peerId);
 		this.#departures.push(now);
 		this.#members.delete(peerId);
+
+		this.#barred.delete(peerId);
 
 		for (const reports of this.#rejects.values()) reports.delete(peerId);
 
@@ -270,7 +302,9 @@ export class MlsGroup {
 		this.#keyPackages.clear();
 		this.#members.clear();
 		this.#history = [];
+		this.#historyBytes = 0;
 		this.#rejects.clear();
+		this.#barred.clear();
 		this.#timedOutFounders.clear();
 	}
 }
