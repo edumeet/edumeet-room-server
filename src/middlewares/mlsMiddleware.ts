@@ -13,7 +13,7 @@ const BUSY_RETRY_MS = 5_000;
 
 // The client sends these only in a room with end-to-end encryption on, which the room tells it.
 // In any other room they would only be relayed to the others and kept for recovery.
-const MLS_METHODS = new Set([ 'mlsJoin', 'mlsEpoch', 'mlsGroupInfo', 'mlsCommit', 'mlsKeyPackage', 'mlsKeyPackages', 'mlsProposal' ]);
+const MLS_METHODS = new Set([ 'mlsJoin', 'mlsEpoch', 'mlsGroupInfo', 'mlsCommit', 'mlsReject', 'mlsKeyPackage', 'mlsKeyPackages', 'mlsProposal' ]);
 
 type PeerLike = PeerContext['peer'];
 
@@ -112,17 +112,20 @@ export const createMlsMiddleware = ({ room }: { room: Room; }): Middleware<PeerC
 
 				watch(peer);
 
-				const commitHeader = readMlsHeader(commit);
-				const groupInfoHeader = readMlsHeader(groupInfo);
-				let result: CommitResult;
+				let result: CommitResult | undefined = group.commitRefusal(peer.id, epoch);
 
-				if (isCommit(commitHeader) && isGroupInfo(groupInfoHeader) && commitHeader.epoch === epoch &&
-					groupInfoHeader.epoch === epoch + 1 && groupInfoHeader.groupId === commitHeader.groupId) {
-					result = group.commit(peer.id, epoch, groupInfo, Date.now(), commitHeader.groupId);
-				} else {
-					logger.debug('mlsCommit refused, not a commit with the GroupInfo it creates [peerId: %s, epoch: %s]', peer.id, epoch);
+				if (!result) {
+					const commitHeader = readMlsHeader(commit);
+					const groupInfoHeader = readMlsHeader(groupInfo);
 
-					result = { accepted: false, epoch: group.epoch ?? -1 };
+					if (isCommit(commitHeader) && isGroupInfo(groupInfoHeader) && commitHeader.epoch === epoch &&
+						groupInfoHeader.epoch === epoch + 1 && groupInfoHeader.groupId === commitHeader.groupId) {
+						result = group.commit(peer.id, epoch, groupInfo, Date.now(), commitHeader.groupId);
+					} else {
+						logger.debug('mlsCommit refused, not a commit with the GroupInfo it creates [peerId: %s, epoch: %s]', peer.id, epoch);
+
+						result = { accepted: false, epoch: group.epoch ?? -1 };
+					}
 				}
 
 				if (result.accepted) {
@@ -137,6 +140,21 @@ export const createMlsMiddleware = ({ room }: { room: Room; }): Middleware<PeerC
 						}
 					}
 				}
+
+				context.response = result;
+				context.handled = true;
+
+				break;
+			}
+
+			case 'mlsReject': {
+				const { epoch } = data;
+
+				if (!isEpoch(epoch)) throw new Error('invalid reject');
+
+				const result = group.reject(peer.id, epoch);
+
+				if (result.rolledBack) room.notifyPeers('mlsRollback', { epoch: result.epoch }, peer);
 
 				context.response = result;
 				context.handled = true;

@@ -201,3 +201,85 @@ test('A GroupInfo or commit of another group never replaces the group\'s state',
 	group.join('dave', 4000);
 	expect(group.publish('dave', 0, 'gi0-b', 'group-b')).toBe(true);
 });
+
+test('A founder whose time ran out does not found again until a group exists, so two peers cannot pass the role around', () => {
+	const group = new MlsGroup();
+
+	expect(group.join('alice', 1000)).toEqual({ role: 'founder' });
+	expect(group.join('bob', 1000 + FOUNDER_TIMEOUT_MS)).toEqual({ role: 'founder' });
+	expect(group.join('alice', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 1)).toEqual({ role: 'wait', retryAfterMs: expect.any(Number) });
+	expect(group.join('carol', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 2)).toEqual({ role: 'founder' });
+	expect(group.join('bob', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 3)).toEqual({ role: 'wait', retryAfterMs: expect.any(Number) });
+	expect(group.publish('carol', 0, 'gi0')).toBe(true);
+	expect(group.join('alice', 1000 + (2 * FOUNDER_TIMEOUT_MS) + 4)).toEqual({ role: 'joiner', epoch: 0, groupInfo: 'gi0' });
+});
+
+test('The cheap checks of a commit can be asked first, without the messages', () => {
+	const group = new MlsGroup();
+
+	expect(group.commitRefusal('alice', 0, 1000)).toEqual({ accepted: false, epoch: -1 });
+
+	group.join('alice', 1000);
+	group.publish('alice', 0, 'gi0');
+
+	expect(group.commitRefusal('bob', 0, 1001)).toEqual({ accepted: false, epoch: 0 });
+	group.join('bob', 1002);
+	expect(group.commitRefusal('bob', 1, 1003)).toEqual({ accepted: false, epoch: 0 });
+	expect(group.commitRefusal('bob', 0, 1004)).toBeUndefined();
+});
+
+test('A commit that more than half of the other members cannot apply is undone, once', () => {
+	const group = new MlsGroup();
+
+	group.join('alice', 1000);
+	group.publish('alice', 0, 'gi0');
+	group.join('bob', 1001);
+	expect(group.commit('bob', 0, 'gi1', 1002)).toEqual({ accepted: true, epoch: 1 });
+	group.join('carol', 1003);
+	expect(group.commit('carol', 1, 'gi2', 1004)).toEqual({ accepted: true, epoch: 2 });
+	group.join('mallory', 1005);
+	expect(group.commit('mallory', 2, 'junk', 1006)).toEqual({ accepted: true, epoch: 3 });
+
+	expect(group.reject('mallory', 3)).toEqual({ rolledBack: false, epoch: 3 });
+	expect(group.reject('dave', 3)).toEqual({ rolledBack: false, epoch: 3 });
+	expect(group.reject('alice', 2)).toEqual({ rolledBack: false, epoch: 3 });
+	expect(group.reject('alice', 3)).toEqual({ rolledBack: false, epoch: 3 });
+	expect(group.reject('alice', 3)).toEqual({ rolledBack: false, epoch: 3 });
+	expect(group.reject('bob', 3)).toEqual({ rolledBack: true, epoch: 2 });
+
+	expect(group.epoch).toBe(2);
+	expect(group.join('dave', 1007)).toEqual({ role: 'joiner', epoch: 2, groupInfo: 'gi2' });
+	expect(group.reject('carol', 2)).toEqual({ rolledBack: false, epoch: 2 });
+});
+
+test('One member alone cannot undo a commit the others applied', () => {
+	const group = new MlsGroup();
+
+	group.join('alice', 1000);
+	group.publish('alice', 0, 'gi0');
+	group.join('bob', 1001);
+	group.commit('bob', 0, 'gi1', 1002);
+	group.join('carol', 1003);
+	expect(group.commit('carol', 1, 'gi2', 1004)).toEqual({ accepted: true, epoch: 2 });
+
+	expect(group.reject('alice', 2)).toEqual({ rolledBack: false, epoch: 2 });
+	group.removePeer('bob', 1005);
+	expect(group.reject('alice', 2)).toEqual({ rolledBack: true, epoch: 1 });
+});
+
+test('Undoing a commit that used a departure gives the departure back for the real removal', () => {
+	const group = new MlsGroup();
+
+	group.join('alice', 1000);
+	group.publish('alice', 0, 'gi0');
+	group.join('bob', 1001);
+	group.commit('bob', 0, 'gi1', 1002);
+	group.join('carol', 1003);
+	group.commit('carol', 1, 'gi2', 1004);
+	group.removePeer('erin', 2000);
+
+	expect(group.commit('bob', 2, 'junk', 2001)).toEqual({ accepted: true, epoch: 3 });
+	expect(group.reject('alice', 3)).toEqual({ rolledBack: false, epoch: 3 });
+	expect(group.reject('carol', 3)).toEqual({ rolledBack: true, epoch: 2 });
+	expect(group.commit('carol', 2, 'gi3', 2002)).toEqual({ accepted: true, epoch: 3 });
+});

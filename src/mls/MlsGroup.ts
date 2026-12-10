@@ -13,6 +13,7 @@ export type JoinInfo =
 	| { role: 'wait'; retryAfterMs: number };
 
 export type CommitResult = { accepted: boolean; epoch: number };
+export type RejectResult = { rolledBack: boolean; epoch: number };
 
 // The room server's share of an MLS group: it orders commits and hands newcomers the current
 // GroupInfo. It never holds a secret. What it stores is base64 handed to it by the members, of
@@ -35,6 +36,12 @@ export type CommitResult = { accepted: boolean; epoch: number };
 // commits in a loop, each passed on to everyone. Each member that leaves lets one commit through
 // within DEPARTURE_COMMIT_MS: one commit may remove several, and members who leave while a
 // removal is on its way need a commit of their own.
+//
+// The header check cannot tell a well-formed commit from one whose body nobody can apply. Members
+// that cannot apply the commit that made the current epoch say so, and once more than half of the
+// other members have, the commit is undone: the epoch and GroupInfo go back to what they were
+// before it, so one participant cannot lock everyone out of the group. Only the latest commit can
+// be undone, and only once.
 export class MlsGroup {
 	#epoch?: number;
 	#groupId?: string;
@@ -45,6 +52,13 @@ export class MlsGroup {
 	// When members left, oldest first; each lets one commit through.
 	#departures: number[] = [];
 	#keyPackages = new Map<string, string>();
+	// Peers whose founding or commit was taken, while they are here.
+	readonly #members = new Set<string>();
+	#previous?: { epoch: number; groupInfo: string; committer?: string; departure?: number; newMember: boolean };
+	readonly #rejects = new Set<string>();
+	// Founders whose time ran out before they published; none of them founds again until a group
+	// exists, or two peers could pass the role back and forth and the room would never get one.
+	readonly #timedOutFounders = new Set<string>();
 
 	public get exists(): boolean {
 		return this.#groupInfo !== undefined;
@@ -82,9 +96,13 @@ export class MlsGroup {
 		if (this.#founder && this.#founder.peerId !== peerId && now - this.#founder.since < FOUNDER_TIMEOUT_MS)
 			return { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
 
+		if (this.#timedOutFounders.has(peerId)) return { role: 'wait', retryAfterMs: WAIT_RETRY_MS };
+
 		// Asking again does not extend the founder's time, or a founder that never publishes would
 		// keep everyone else waiting for as long as it keeps asking.
 		if (this.#founder?.peerId !== peerId) {
+			if (this.#founder) this.#timedOutFounders.add(this.#founder.peerId);
+
 			logger.debug('join() founder chosen [peerId: %s]', peerId);
 
 			this.#founder = { peerId, since: now };
@@ -101,7 +119,9 @@ export class MlsGroup {
 			this.#groupId = groupId;
 			this.#groupInfo = groupInfo;
 			this.#founder = undefined;
+			this.#timedOutFounders.clear();
 			this.#committer = peerId;
+			this.#members.add(peerId);
 
 			logger.debug('publish() group founded [peerId: %s, epoch: %s]', peerId, epoch);
 
@@ -116,14 +136,10 @@ export class MlsGroup {
 		return true;
 	}
 
-	public commit(peerId: string, epoch: number, groupInfo: string, now = Date.now(), groupId?: string): CommitResult {
+	// The checks that cost nothing: the group, the epoch and a reason for the commit. The caller
+	// reads the messages only of a commit that passes them.
+	public commitRefusal(peerId: string, epoch: number, now = Date.now()): CommitResult | undefined {
 		if (!this.exists || this.#epoch === undefined) return { accepted: false, epoch: -1 };
-
-		if (groupId !== this.#groupId) {
-			logger.debug('commit() refused, another group [peerId: %s, epoch: %s]', peerId, epoch);
-
-			return { accepted: false, epoch: this.#epoch };
-		}
 
 		if (epoch !== this.#epoch) {
 			logger.debug('commit() refused, stale epoch [peerId: %s, epoch: %s, current: %s]', peerId, epoch, this.#epoch);
@@ -131,24 +147,76 @@ export class MlsGroup {
 			return { accepted: false, epoch: this.#epoch };
 		}
 
-		const joining = this.#joiner?.peerId === peerId;
-
 		while (this.#departures.length > 0 && now - this.#departures[0] >= DEPARTURE_COMMIT_MS) this.#departures.shift();
 
-		if (!joining && this.#departures.length === 0) {
+		if (this.#joiner?.peerId !== peerId && this.#departures.length === 0) {
 			logger.debug('commit() refused, no turn to join and nobody left [peerId: %s, epoch: %s]', peerId, epoch);
 
 			return { accepted: false, epoch: this.#epoch };
 		}
 
+		return undefined;
+	}
+
+	public commit(peerId: string, epoch: number, groupInfo: string, now = Date.now(), groupId?: string): CommitResult {
+		const refusal = this.commitRefusal(peerId, epoch, now);
+
+		if (refusal) return refusal;
+
+		if (groupId !== this.#groupId) {
+			logger.debug('commit() refused, another group [peerId: %s, epoch: %s]', peerId, epoch);
+
+			return { accepted: false, epoch };
+		}
+
+		const joining = this.#joiner?.peerId === peerId;
+
+		this.#previous = {
+			epoch,
+			groupInfo: this.#groupInfo as string,
+			committer: this.#committer,
+			departure: joining ? undefined : this.#departures[0],
+			newMember: !this.#members.has(peerId),
+		};
+		this.#rejects.clear();
+
 		this.#epoch = epoch + 1;
 		this.#groupInfo = groupInfo;
 		this.#committer = peerId;
+		this.#members.add(peerId);
 
 		if (joining) this.#joiner = undefined;
 		else this.#departures.shift();
 
 		return { accepted: true, epoch: this.#epoch };
+	}
+
+	public reject(peerId: string, epoch: number): RejectResult {
+		const current = this.#epoch ?? -1;
+		const previous = this.#previous;
+		const committer = this.#committer;
+
+		if (!previous || epoch !== current || peerId === committer || !this.#members.has(peerId)) return { rolledBack: false, epoch: current };
+
+		this.#rejects.add(peerId);
+
+		const others = [ ...this.#members ].filter((id) => id !== committer).length;
+
+		if (this.#rejects.size * 2 <= others) return { rolledBack: false, epoch: current };
+
+		logger.debug('reject() commit undone [committer: %s, epoch: %s, back to: %s]', committer, current, previous.epoch);
+
+		this.#epoch = previous.epoch;
+		this.#groupInfo = previous.groupInfo;
+		this.#committer = previous.committer;
+
+		if (previous.departure !== undefined) this.#departures.unshift(previous.departure);
+		if (previous.newMember && committer) this.#members.delete(committer);
+
+		this.#previous = undefined;
+		this.#rejects.clear();
+
+		return { rolledBack: true, epoch: previous.epoch };
 	}
 
 	public storeKeyPackage(peerId: string, keyPackage: string): void {
@@ -162,6 +230,8 @@ export class MlsGroup {
 	public removePeer(peerId: string, now = Date.now()): void {
 		this.#keyPackages.delete(peerId);
 		this.#departures.push(now);
+		this.#members.delete(peerId);
+		this.#rejects.delete(peerId);
 
 		if (this.#founder?.peerId === peerId) this.#founder = undefined;
 		if (this.#joiner?.peerId === peerId) this.#joiner = undefined;
@@ -176,5 +246,9 @@ export class MlsGroup {
 		this.#committer = undefined;
 		this.#departures = [];
 		this.#keyPackages.clear();
+		this.#members.clear();
+		this.#previous = undefined;
+		this.#rejects.clear();
+		this.#timedOutFounders.clear();
 	}
 }

@@ -63,7 +63,14 @@ class Reader {
 	}
 }
 
+// Plain base64 with its padding, as the client writes it. Node skips characters outside the
+// alphabet where the browser refuses the whole string, so anything else would pass here and fail
+// in every client.
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
 export const readMlsHeader = (encoded: string): MlsHeader | undefined => {
+	if (encoded.length % 4 !== 0 || !BASE64.test(encoded)) return undefined;
+
 	try {
 		const reader = new Reader(Buffer.from(encoded, 'base64'));
 

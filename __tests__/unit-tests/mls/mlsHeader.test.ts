@@ -36,3 +36,11 @@ test('Anything that is no MLS message, or is cut short, has no header', () => {
 	expect(isCommit(undefined)).toBe(false);
 	expect(isGroupInfo(undefined)).toBe(false);
 });
+
+test('Base64 a browser would refuse is no header, even where Node could decode it', () => {
+	expect(readMlsHeader(mls.gi0)).toBeDefined();
+	expect(readMlsHeader(`${mls.gi0}!!`)).toBeUndefined();
+	expect(readMlsHeader(`${mls.gi0}=junk`)).toBeUndefined();
+	expect(readMlsHeader(`${mls.gi0.slice(0, 40)} ${mls.gi0.slice(40)}`)).toBeUndefined();
+	expect(readMlsHeader(mls.gi0.slice(0, -1))).toBeUndefined();
+});

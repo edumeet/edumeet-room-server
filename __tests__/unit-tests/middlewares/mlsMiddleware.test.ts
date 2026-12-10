@@ -3,6 +3,7 @@ import { PeerContext } from '../../../src/Peer';
 import { MAX_MLS_JOINS_PER_MINUTE, MAX_MLS_KEY_PACKAGE_REQUESTS_PER_MINUTE, MAX_MLS_PROPOSALS_PER_MINUTE, RateLimiter } from '../../../src/common/rateLimiter';
 import Room from '../../../src/Room';
 import { mls } from '../mls/fixtures';
+import * as header from '../../../src/mls/mlsHeader';
 
 const next = jest.fn();
 
@@ -406,4 +407,77 @@ test('Junk, or a GroupInfo of another group or epoch, neither founds the group n
 
 	expect((await run('alice', 'mlsGroupInfo', { epoch: 0, groupInfo: mls.otherGi0 })).response).toEqual({ accepted: false, epoch: 0 });
 	expect((await run('bob', 'mlsJoin')).response).toEqual({ role: 'joiner', epoch: 0, groupInfo: mls.gi0 });
+});
+
+describe('a commit that the members cannot apply', () => {
+	// The header stays valid and the body is broken, as a modified client can send it.
+	const broken = (b64: string): string => {
+		const bytes = Buffer.from(b64, 'base64');
+
+		bytes[bytes.length - 1] ^= 0xff;
+
+		return bytes.toString('base64');
+	};
+
+	// alice founds, bob joins: epoch 1. carol takes a join turn and sends a broken commit: epoch 2.
+	const brokenAtEpochTwo = async () => {
+		const s = setup();
+
+		await s.run('alice', 'mlsJoin');
+		await s.run('alice', 'mlsGroupInfo', { epoch: 0, groupInfo: mls.gi0 });
+		await s.run('bob', 'mlsJoin');
+		await s.run('bob', 'mlsCommit', { epoch: 0, commit: mls.externalCommit0, groupInfo: mls.gi1 });
+		await s.run('carol', 'mlsJoin');
+		expect((await s.run('carol', 'mlsCommit', { epoch: 1, commit: broken(mls.removalCommit1), groupInfo: broken(mls.gi2) })).response).toEqual({ accepted: true, epoch: 2 });
+		jest.clearAllMocks();
+
+		return s;
+	};
+
+	test('is undone once more than half of the other members report it, and everyone hears of it', async () => {
+		const { room, peers, run } = await brokenAtEpochTwo();
+
+		expect((await run('alice', 'mlsReject', { epoch: 2 })).response).toEqual({ rolledBack: false, epoch: 2 });
+		expect(room.notifyPeers).not.toHaveBeenCalled();
+		expect((await run('bob', 'mlsReject', { epoch: 2 })).response).toEqual({ rolledBack: true, epoch: 1 });
+		expect(room.notifyPeers).toHaveBeenCalledWith('mlsRollback', { epoch: 1 }, peers.get('bob'));
+		expect((await run('dave', 'mlsEpoch')).response).toEqual({ epoch: 1 });
+		expect((await run('dave', 'mlsJoin')).response).toEqual({ role: 'joiner', epoch: 1, groupInfo: mls.gi1 });
+	});
+
+	test('is not undone by its sender, by someone outside the group, or for another epoch', async () => {
+		const { room, run } = await brokenAtEpochTwo();
+
+		expect((await run('carol', 'mlsReject', { epoch: 2 })).response).toEqual({ rolledBack: false, epoch: 2 });
+		expect((await run('dave', 'mlsReject', { epoch: 2 })).response).toEqual({ rolledBack: false, epoch: 2 });
+		expect((await run('alice', 'mlsReject', { epoch: 1 })).response).toEqual({ rolledBack: false, epoch: 2 });
+		await expect(run('alice', 'mlsReject', { epoch: 'two' })).rejects.toThrow('invalid reject');
+		expect(room.notifyPeers).not.toHaveBeenCalled();
+	});
+});
+
+test('A commit or GroupInfo with characters a browser refuses is not taken', async () => {
+	const { room, run } = setup();
+
+	await run('alice', 'mlsJoin');
+	await run('alice', 'mlsGroupInfo', { epoch: 0, groupInfo: mls.gi0 });
+	await run('bob', 'mlsJoin');
+
+	expect((await run('bob', 'mlsCommit', { epoch: 0, commit: mls.externalCommit0, groupInfo: `${mls.gi1}!!` })).response).toEqual({ accepted: false, epoch: 0 });
+	expect((await run('bob', 'mlsCommit', { epoch: 0, commit: `${mls.externalCommit0}=x`, groupInfo: mls.gi1 })).response).toEqual({ accepted: false, epoch: 0 });
+	expect(room.notifyPeers).not.toHaveBeenCalled();
+});
+
+test('A commit without a turn or a reason is refused before its messages are read', async () => {
+	const { run } = setup();
+
+	await run('alice', 'mlsJoin');
+	await run('alice', 'mlsGroupInfo', { epoch: 0, groupInfo: mls.gi0 });
+
+	const read = jest.spyOn(header, 'readMlsHeader');
+
+	expect((await run('carol', 'mlsCommit', { epoch: 0, commit: mls.externalCommit0, groupInfo: mls.gi1 })).response).toEqual({ accepted: false, epoch: 0 });
+	expect((await run('carol', 'mlsCommit', { epoch: 5, commit: mls.externalCommit0, groupInfo: mls.gi1 })).response).toEqual({ accepted: false, epoch: 0 });
+	expect(read).not.toHaveBeenCalled();
+	read.mockRestore();
 });
