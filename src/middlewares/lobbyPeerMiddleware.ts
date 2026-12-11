@@ -5,6 +5,7 @@ import Room from '../Room';
 import { verifyPeer } from '../common/token';
 import { Permission, refreshPeerGroups, updatePeerPermissions } from '../common/authorization';
 import { displayNameText, isValidPicture } from '../common/textValidation';
+import { takePresenceChange } from './peerMiddleware';
 
 const logger = new Logger('LobbyPeerMiddleware');
 
@@ -30,6 +31,8 @@ export const createLobbyPeerMiddleware = ({ room }: { room: Room; }): Middleware
 				if (displayName === undefined)
 					throw new Error('invalid display name');
 
+				takePresenceChange(peer);
+
 				peer.displayName = displayName;
 				room.notifyPeersWithPermission('lobby:changeDisplayName', {
 					peerId: peer.id,
@@ -46,6 +49,8 @@ export const createLobbyPeerMiddleware = ({ room }: { room: Room; }): Middleware
 
 				if (!isValidPicture(picture))
 					throw new Error('invalid picture');
+
+				takePresenceChange(peer);
 
 				peer.picture = picture;
 				room.notifyPeersWithPermission('lobby:changePicture', {

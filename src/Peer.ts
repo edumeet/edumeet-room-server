@@ -30,6 +30,8 @@ import {
 	MAX_MLS_JOINS_PER_MINUTE,
 	MAX_MLS_KEY_PACKAGE_REQUESTS_PER_MINUTE,
 	MAX_MLS_PROPOSALS_PER_MINUTE,
+	MAX_PRESENCE_CHANGES_PER_MINUTE,
+	MAX_RECORDING_CHANGES_PER_MINUTE,
 	MAX_RECONNECTS_PER_MINUTE,
 	MAX_SESSION_CHANGES_PER_MINUTE,
 	RateLimiter,
@@ -124,6 +126,10 @@ export class Peer extends EventEmitter {
 	public readonly mlsProposals = new RateLimiter(MAX_MLS_PROPOSALS_PER_MINUTE, 60_000);
 	// What this peer sends that is passed on to everyone and kept for connection state recovery.
 	public readonly chatMessages = new RateLimiter(MAX_CHAT_MESSAGES_PER_MINUTE, 60_000);
+	public readonly presenceChanges = new RateLimiter(MAX_PRESENCE_CHANGES_PER_MINUTE, 60_000);
+	// Apart from the others: the notice that a participant records goes out as a notification, so a
+	// refusal is silent, and hands and reactions must not use it up.
+	public readonly recordingChanges = new RateLimiter(MAX_RECORDING_CHANGES_PER_MINUTE, 60_000);
 	public readonly whiteboardBytes = new ByteBudget(WHITEBOARD_BURST_BYTES, WHITEBOARD_BYTES_PER_SECOND);
 	public readonly whiteboardMoves = new Throttle(WHITEBOARD_MOVE_INTERVAL_MS, WHITEBOARD_MOVE_BYTES_PER_SECOND);
 
