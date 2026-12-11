@@ -26,7 +26,8 @@ describe('producers per source', () => {
 			notify: jest.fn(),
 		};
 		const room = { sessionId: 's1', getPeers: jest.fn(() => []) } as unknown as Room;
-		const ctx = context(peer, 'produce', { sessionId: 's1', kind: 'audio', rtpParameters: { encodings: [] }, appData: { source } });
+		const kind = [ 'mic', 'screenaudio', 'extraaudio' ].includes(source) ? 'audio' : 'video';
+		const ctx = context(peer, 'produce', { sessionId: 's1', kind, rtpParameters: { encodings: [] }, appData: { source } });
 
 		return { sut: createMediaMiddleware({ room }), ctx, producer, room };
 	};
