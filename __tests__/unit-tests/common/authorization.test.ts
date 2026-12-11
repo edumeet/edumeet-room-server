@@ -50,6 +50,9 @@ const makeRoom = (overrides: Record<string, unknown> = {}): Room => ({
 	...overrides,
 }) as unknown as Room;
 
+const kindOf = (source: MediaSourceType): string =>
+	([ MediaSourceType.MIC, MediaSourceType.SCREENAUDIO, MediaSourceType.EXTRAAUDIO ].includes(source) ? 'audio' : 'video');
+
 describe('permittedProducer() - view-only audience cannot publish', () => {
 	const sources = [
 		MediaSourceType.MIC,
@@ -63,20 +66,38 @@ describe('permittedProducer() - view-only audience cannot publish', () => {
 	test.each(sources)('Webinar Participant (no SHARE_*) is rejected for %s', (source) => {
 		const participant = peerWith([ Permission.SEND_CHAT ]);
 
-		expect(() => permittedProducer(source, {} as Room, participant)).toThrow('peer not authorized');
+		expect(() => permittedProducer(source, kindOf(source), participant)).toThrow('peer not authorized');
 	});
 
 	test.each(sources)('Presenter is allowed to publish %s', (source) => {
 		const presenter = peerWith(PRESENTER_PERMISSIONS);
 
-		expect(() => permittedProducer(source, {} as Room, presenter)).not.toThrow();
+		expect(() => permittedProducer(source, kindOf(source), presenter)).not.toThrow();
 	});
 
 	test('Invalid source is rejected', () => {
 		const presenter = peerWith(PRESENTER_PERMISSIONS);
 
-		expect(() => permittedProducer('bogus' as MediaSourceType, {} as Room, presenter))
+		expect(() => permittedProducer('bogus' as MediaSourceType, 'audio', presenter))
 			.toThrow('invalid producer source');
+		expect(() => permittedProducer('constructor' as MediaSourceType, 'audio', presenter))
+			.toThrow('invalid producer source');
+	});
+
+	test.each(sources)('%s takes only its own media kind, whatever the permissions', (source) => {
+		const presenter = peerWith(PRESENTER_PERMISSIONS);
+		const other = kindOf(source) === 'audio' ? 'video' : 'audio';
+
+		expect(() => permittedProducer(source, other, presenter)).toThrow('invalid producer kind');
+		expect(() => permittedProducer(source, undefined, presenter)).toThrow('invalid producer kind');
+	});
+
+	test('a participant with a video right but no audio right cannot send audio under a video label', () => {
+		const presenter = peerWith([ Permission.SHARE_VIDEO, Permission.SHARE_SCREEN, Permission.SHARE_EXTRA_VIDEO ]);
+
+		for (const source of [ MediaSourceType.WEBCAM, MediaSourceType.SCREEN, MediaSourceType.EXTRAVIDEO ])
+			expect(() => permittedProducer(source, 'audio', presenter)).toThrow('invalid producer kind');
+		expect(() => permittedProducer(MediaSourceType.MIC, 'audio', presenter)).toThrow('peer not authorized');
 	});
 });
 
@@ -121,8 +142,8 @@ describe('updatePeerPermissions() - webinar roles', () => {
 			.forEach((p) => expect(peer.hasPermission(p)).toBe(false));
 
 		// The computed role must actually block publishing.
-		expect(() => permittedProducer(MediaSourceType.MIC, room, peer)).toThrow('peer not authorized');
-		expect(() => permittedProducer(MediaSourceType.WEBCAM, room, peer)).toThrow('peer not authorized');
+		expect(() => permittedProducer(MediaSourceType.MIC, 'audio', peer)).toThrow('peer not authorized');
+		expect(() => permittedProducer(MediaSourceType.WEBCAM, 'video', peer)).toThrow('peer not authorized');
 	});
 });
 
@@ -134,7 +155,7 @@ describe('updatePeerPermissions() - headless peers', () => {
 		updatePeerPermissions(room, peer);
 
 		expect(peer.permissions).toEqual([]);
-		expect(() => permittedProducer(MediaSourceType.MIC, room, peer)).toThrow('peer not authorized');
+		expect(() => permittedProducer(MediaSourceType.MIC, 'audio', peer)).toThrow('peer not authorized');
 	});
 
 	test('A verified bot gets the lock bypass and nothing else', () => {
@@ -144,7 +165,7 @@ describe('updatePeerPermissions() - headless peers', () => {
 		updatePeerPermissions(room, peer);
 
 		expect(peer.permissions).toEqual([ Permission.BYPASS_ROOM_LOCK ]);
-		expect(() => permittedProducer(MediaSourceType.WEBCAM, room, peer)).toThrow('peer not authorized');
+		expect(() => permittedProducer(MediaSourceType.WEBCAM, 'video', peer)).toThrow('peer not authorized');
 	});
 
 	test('A headless peer joining an unmanaged room first does not become its admin', () => {

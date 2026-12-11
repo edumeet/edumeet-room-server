@@ -1,6 +1,6 @@
 import { botProfile } from '../common/botProfile';
 import { Logger, Middleware } from 'edumeet-common';
-import { permittedProducer } from '../common/authorization';
+import { mayProduce, permittedProducer } from '../common/authorization';
 import { thisSession } from '../common/checkSessionId';
 import { createConsumer, createDataConsumer, OBSERVER_SAMPLES_LABEL } from '../common/consuming';
 import { Peer, PeerContext } from '../Peer';
@@ -66,10 +66,9 @@ export const createMediaMiddleware = ({ room }: { room: Room; }): Middleware<Pee
 		switch (message.method) {
 			case 'produce': {
 				let { appData } = message.data;
-
-				permittedProducer(appData.source, room, peer);
-
 				const { kind, rtpParameters } = message.data;
+
+				permittedProducer(appData.source, kind, peer);
 
 				if (!peer.producingTransport)
 					throw new Error(`no producing transport for peer "${peer.id}"`);
@@ -90,6 +89,15 @@ export const createMediaMiddleware = ({ room }: { room: Room; }): Middleware<Pee
 
 				const { producer, reused } = await peer.producingTransport.produceDeduped({ kind, rtpParameters, appData });
 
+				// A permission taken away while the media node was creating the producer was not
+				// there to close it: the producer was not in peer.producers yet.
+				if (!reused && !mayProduce(peer, appData.source, kind)) {
+					layerWatcher?.close();
+					producer.close();
+
+					throw new Error('peer not authorized');
+				}
+
 				// Checked after the dedupe, so a retried request still gets its producer back.
 				if (!reused) {
 					const sameSource = [ ...peer.producers.values() ].filter((p) => p.appData.source === appData.source);
@@ -100,6 +108,13 @@ export const createMediaMiddleware = ({ room }: { room: Room; }): Middleware<Pee
 
 						throw new Error(`too many producers for source "${appData.source}"`);
 					}
+				}
+
+				// A retry shares the producer of the first call, which that call may have closed.
+				if (reused && producer.closed) {
+					layerWatcher?.close();
+
+					throw new Error('producer closed');
 				}
 
 				response.id = producer.id;
@@ -412,7 +427,7 @@ export const createMediaMiddleware = ({ room }: { room: Room; }): Middleware<Pee
 					break;
 				}
 
-				permittedProducer(appData.source, room, peer);
+				permittedProducer(appData.source, kind, peer);
 
 				remotePeer.notify({
 					method: 'peerProduce',
