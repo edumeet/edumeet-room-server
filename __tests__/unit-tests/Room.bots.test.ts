@@ -298,6 +298,21 @@ describe('a headless peer sent to a breakout room', () => {
 		}
 	});
 
+	test('without the tenant\'s key, is refused once breakout rooms are switched off, also for one still open', () => {
+		const { room, breakout } = roomWithBreakout();
+
+		room.breakoutsEnabled = false;
+		const bot = botFor('bbot-off', breakout.sessionId);
+		const recorder = botFor('vbot-off', breakout.sessionId, true);
+
+		room.joinPeer(bot);
+		room.joinPeer(recorder);
+
+		expect(bot.notify).toHaveBeenCalledWith({ method: 'botRejected', data: { reason: 'botsNotAllowed' } });
+		expect(bot.closed).toBe(true);
+		expect(breakout.peers.items).toContain(recorder);
+	});
+
 	test('without the tenant\'s key, is refused in a room without a default role', () => {
 		const { room, breakout } = roomWithBreakout();
 
