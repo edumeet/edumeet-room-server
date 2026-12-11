@@ -62,13 +62,12 @@ describe('a client that does not read', () => {
 	const stopReading = (client: ClientSocket) =>
 		(client.io.engine.transport as unknown as { ws: { _socket: { pause: () => void } } }).ws._socket.pause();
 
-	// A slow receiver is not a misbehaving one: only a client that takes nothing at all is reported.
-	test('is cut once more than maxUnsentBytes wait, without being reported', async () => {
+	test('is cut once more than maxUnsentBytes wait, and says so', async () => {
 		const { client, connection, socket } = await connect();
 		let reason = '';
-		let notReading = 0;
+		let cuts = 0;
 
-		(connection as unknown as EventEmitter).on('notReading', () => notReading++);
+		(connection as unknown as EventEmitter).on('cut', () => cuts++);
 
 		socket.on('disconnect', (why: string) => {
 			reason = why;
@@ -83,7 +82,7 @@ describe('a client that does not read', () => {
 		// What a network failure gives: the peer has its reconnect window, as after any drop.
 		await until(() => reason !== '');
 		expect(reason).toMatch(/^transport (close|error)$/);
-		expect(notReading).toBe(0);
+		expect(cuts).toBe(1);
 		client.close();
 	});
 
@@ -122,10 +121,10 @@ describe('a client that does not read', () => {
 		IOServerConnection.stallMs = 200;
 
 		const { client, connection, socket } = await connect();
-		let notReading = 0;
+		let cuts = 0;
 		let reason = '';
 
-		(connection as unknown as EventEmitter).on('notReading', () => notReading++);
+		(connection as unknown as EventEmitter).on('cut', () => cuts++);
 		socket.on('disconnect', (why: string) => {
 			reason = why;
 		});
@@ -138,7 +137,7 @@ describe('a client that does not read', () => {
 
 		await until(() => reason !== '');
 		expect(reason).toMatch(/^transport (close|error)$/);
-		expect(notReading).toBe(1);
+		expect(cuts).toBe(1);
 		client.close();
 	});
 
@@ -152,9 +151,9 @@ describe('a client that does not read', () => {
 		const { client, connection } = await connect();
 		const received: string[] = [];
 		let reason = '';
-		let notReading = 0;
+		let cuts = 0;
 
-		(connection as unknown as EventEmitter).on('notReading', () => notReading++);
+		(connection as unknown as EventEmitter).on('cut', () => cuts++);
 		client.on('notification', (n: { method: string }) => received.push(n.method));
 		client.on('disconnect', (why: string) => {
 			reason = why;
@@ -176,7 +175,7 @@ describe('a client that does not read', () => {
 		expect(Date.now() - startedAt).toBeGreaterThan(IOServerConnection.stallMs);
 		expect(received).toEqual([ 'big', 'kicked' ]);
 		expect(reason).toBe('io server disconnect');
-		expect(notReading).toBe(0);
+		expect(cuts).toBe(0);
 	}, 30_000);
 
 	test('a client that reads is not cut, however much it is sent', async () => {

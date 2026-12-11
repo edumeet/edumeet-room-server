@@ -39,6 +39,10 @@ interface Counts {
 const tracked = new Map<string, Counts>();
 // The connections that were handed the state of a room: only those cost the room server.
 let stateSent = new WeakSet<object>();
+// The server cuts a connection that falls behind or takes nothing, most often because of what
+// others in the room send it. Neither the cut nor how short the connection was is counted for
+// its address: a ban would hit the readers, not the sender.
+let cutByServer = new WeakSet<object>();
 let lastWriteWarning = 0;
 
 const settings = () => {
@@ -114,9 +118,13 @@ export const roomStateSent = (peer: Peer): void => {
 export const connectionEnded = (connection: { address: ConnectionAddress }, durationMs: number, now = Date.now()): void => {
 	const active = settings();
 
-	if (!active || durationMs >= active.shortConnectionSeconds * 1000 || !stateSent.has(connection)) return;
+	if (!active || durationMs >= active.shortConnectionSeconds * 1000 || !stateSent.has(connection) || cutByServer.has(connection)) return;
 
 	record(resolveClientIp(connection.address), 'shortConnection', now);
+};
+
+export const connectionCut = (connection: object): void => {
+	cutByServer.add(connection);
 };
 
 // A peer ran into one of its limits per minute, which a client in normal use never does.
@@ -132,5 +140,6 @@ export const addressOf = (peer: Peer): string | undefined => {
 export const resetSuspiciousClients = (): void => {
 	tracked.clear();
 	stateSent = new WeakSet<object>();
+	cutByServer = new WeakSet<object>();
 	lastWriteWarning = 0;
 };
