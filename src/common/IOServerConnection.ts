@@ -212,12 +212,10 @@ export class IOServerConnection extends BaseConnection {
 		else this.engine?.close?.(true);
 	}
 
-	// Only a client that took nothing at all for stallMs is reported: one that reads, but slowly,
-	// may just have a slow link.
-	private notReading(stalled: boolean): void {
+	private notReading(): void {
 		logger.warn('the client does not read what it is sent, connection cut [id: %s]', this.id);
 
-		if (stalled && !this.closed) this.emit('notReading');
+		if (!this.closed) this.emit('cut');
 
 		this.cut();
 	}
@@ -243,7 +241,7 @@ export class IOServerConnection extends BaseConnection {
 			else if (Date.now() - progressAt >= IOServerConnection.stallMs) {
 				this.stopWatching();
 
-				return this.notReading(true);
+				return this.notReading();
 			}
 
 			unsent = nowUnsent;
@@ -261,7 +259,7 @@ export class IOServerConnection extends BaseConnection {
 	private keepsUp(): boolean {
 		if (this.unsentBytes <= IOServerConnection.maxUnsentBytes) return true;
 
-		this.notReading(false);
+		this.notReading();
 
 		return false;
 	}
