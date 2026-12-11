@@ -1,5 +1,5 @@
 import { createPeerMiddleware } from '../../../src/middlewares/peerMiddleware';
-import { MAX_PRESENCE_CHANGES_PER_MINUTE, RateLimiter } from '../../../src/common/rateLimiter';
+import { MAX_PRESENCE_CHANGES_PER_MINUTE, MAX_RECORDING_CHANGES_PER_MINUTE, RateLimiter } from '../../../src/common/rateLimiter';
 import { PeerContext } from '../../../src/Peer';
 import Room from '../../../src/Room';
 
@@ -137,7 +137,7 @@ describe('self-reported peer state', () => {
 
 	const send = (room: Room, method: string, data: Record<string, unknown>) => {
 		const sut = createPeerMiddleware({ room });
-		const peer = { id: 'peer1', sendReaction: null, raisedHand: false, recording: false, escapeMeeting: false, presenceChanges: new RateLimiter(MAX_PRESENCE_CHANGES_PER_MINUTE, 60_000) };
+		const peer = { id: 'peer1', sendReaction: null, raisedHand: false, recording: false, escapeMeeting: false, presenceChanges: new RateLimiter(MAX_PRESENCE_CHANGES_PER_MINUTE, 60_000), recordingChanges: new RateLimiter(MAX_RECORDING_CHANGES_PER_MINUTE, 60_000) };
 		const context = { peer, message: { method, data }, handled: false } as unknown as PeerContext;
 
 		return { context, peer, result: sut(context, next) };

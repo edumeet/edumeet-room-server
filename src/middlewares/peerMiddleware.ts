@@ -117,7 +117,7 @@ export const createPeerMiddleware = ({ room }: { room: Room; }): Middleware<Peer
 				if (typeof recording !== 'boolean')
 					throw new Error('invalid recording');
 
-				takePresenceChange(peer);
+				if (!peer.recordingChanges.take()) throw new Error('too many changes');
 
 				peer.recording = recording;
 

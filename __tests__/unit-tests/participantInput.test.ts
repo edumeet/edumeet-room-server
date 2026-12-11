@@ -1,5 +1,5 @@
 import 'jest';
-import { ByteBudget, MAX_CHAT_MESSAGES_PER_MINUTE, MAX_PRESENCE_CHANGES_PER_MINUTE, RateLimiter, WHITEBOARD_BURST_BYTES, WHITEBOARD_BYTES_PER_SECOND } from '../../src/common/rateLimiter';
+import { ByteBudget, MAX_CHAT_MESSAGES_PER_MINUTE, MAX_PRESENCE_CHANGES_PER_MINUTE, MAX_RECORDING_CHANGES_PER_MINUTE, RateLimiter, WHITEBOARD_BURST_BYTES, WHITEBOARD_BYTES_PER_SECOND } from '../../src/common/rateLimiter';
 import fs from 'fs';
 import path from 'path';
 import { Socket } from 'socket.io';
@@ -40,6 +40,7 @@ const makePeer = (id: string, permissions: Permission[] = []) => ({
 	connections: { items: [] },
 	chatMessages: new RateLimiter(MAX_CHAT_MESSAGES_PER_MINUTE, 60_000),
 	presenceChanges: new RateLimiter(MAX_PRESENCE_CHANGES_PER_MINUTE, 60_000),
+	recordingChanges: new RateLimiter(MAX_RECORDING_CHANGES_PER_MINUTE, 60_000),
 	whiteboardBytes: new ByteBudget(WHITEBOARD_BURST_BYTES, WHITEBOARD_BYTES_PER_SECOND),
 	displayName: id,
 	picture: undefined as unknown,
@@ -155,10 +156,9 @@ describe('3.17 changes of a participant passed on to everyone', () => {
 		[ 'changePicture', { picture: '' } ],
 		[ 'raisedHand', { raisedHand: true } ],
 		[ 'reaction', { reaction: 'clap' } ],
-		[ 'recording', { recording: false } ],
 	];
 
-	test('name, picture, hand, reaction and recording share one limit a minute; past it nothing is passed on', async () => {
+	test('name, picture, hand and reaction share one limit a minute; past it nothing is passed on', async () => {
 		const r = room();
 		const peer = makePeer('a');
 		const sut = createPeerMiddleware({ room: r });
@@ -173,6 +173,28 @@ describe('3.17 changes of a participant passed on to everyone', () => {
 		for (const [ method, data ] of changes)
 			await expect(run(sut, peer, method, data)).rejects.toThrow('too many changes');
 		expect(r.notifyPeers).toHaveBeenCalledTimes(MAX_PRESENCE_CHANGES_PER_MINUTE);
+	});
+
+	test('the notice that a participant records still goes out when hands and reactions used up the limit', async () => {
+		const r = room();
+		const peer = makePeer('a');
+		const sut = createPeerMiddleware({ room: r });
+
+		for (let i = 0; i < MAX_PRESENCE_CHANGES_PER_MINUTE; i++) await run(sut, peer, 'raisedHand', { raisedHand: i % 2 === 0 });
+		await expect(run(sut, peer, 'raisedHand', { raisedHand: true })).rejects.toThrow('too many changes');
+
+		await run(sut, peer, 'recording', { recording: true });
+		expect(r.notifyPeers).toHaveBeenLastCalledWith('recording', { peerId: 'a', recording: true }, peer);
+	});
+
+	test('the recording notice has a limit of its own', async () => {
+		const r = room();
+		const peer = makePeer('a');
+		const sut = createPeerMiddleware({ room: r });
+
+		for (let i = 0; i < MAX_RECORDING_CHANGES_PER_MINUTE; i++) await run(sut, peer, 'recording', { recording: i % 2 === 0 });
+		await expect(run(sut, peer, 'recording', { recording: true })).rejects.toThrow('too many changes');
+		expect(r.notifyPeers).toHaveBeenCalledTimes(MAX_RECORDING_CHANGES_PER_MINUTE);
 	});
 
 	test('the same limit holds in the lobby', async () => {
