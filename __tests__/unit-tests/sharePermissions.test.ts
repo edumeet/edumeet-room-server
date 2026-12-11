@@ -80,13 +80,13 @@ describe('taking a share permission away', () => {
 describe('producing', () => {
 	const next = jest.fn();
 
-	const setup = (source: string, kind: string, revokeWhileCreating = false) => {
+	const setup = (source: string, kind: string, revokeWhileCreating = false, reused = false, closed = false) => {
 		let permitted = true;
-		const producer = { id: 'new', appData: { source }, once: jest.fn(), on: jest.fn(), close: jest.fn() };
+		const producer = { id: 'new', appData: { source }, closed, once: jest.fn(), on: jest.fn(), close: jest.fn() };
 		const produceDeduped = jest.fn(async () => {
 			if (revokeWhileCreating) permitted = false;
 
-			return { producer, reused: false };
+			return { producer, reused };
 		});
 		const peer = {
 			id: 'p1',
@@ -120,6 +120,20 @@ describe('producing', () => {
 		expect(producer.close).toHaveBeenCalled();
 		expect(peer.producers.size).toBe(0);
 		expect(room.getPeers).not.toHaveBeenCalled();
+	});
+
+	test('a retry whose first call closed the producer gets an error, not the id of a closed producer', async () => {
+		const { sut, context } = setup('mic', 'audio', true, true, true);
+
+		await expect(sut(context, next)).rejects.toThrow('producer closed');
+		expect(context.response).toEqual({});
+	});
+
+	test('a retry of a producer that is still open gets its id', async () => {
+		const { sut, context } = setup('mic', 'audio', false, true, false);
+
+		await sut(context, next);
+		expect(context.response).toEqual({ id: 'new' });
 	});
 
 	test('a permission that stays lets the producer through', async () => {

@@ -110,6 +110,13 @@ export const createMediaMiddleware = ({ room }: { room: Room; }): Middleware<Pee
 					}
 				}
 
+				// A retry shares the producer of the first call, which that call may have closed.
+				if (reused && producer.closed) {
+					layerWatcher?.close();
+
+					throw new Error('producer closed');
+				}
+
 				response.id = producer.id;
 				context.handled = true;
 
