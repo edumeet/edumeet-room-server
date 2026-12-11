@@ -215,7 +215,8 @@ export class IOServerConnection extends BaseConnection {
 	private notReading(): void {
 		logger.warn('the client does not read what it is sent, connection cut [id: %s]', this.id);
 
-		this.emit('cut');
+		if (!this.closed) this.emit('cut');
+
 		this.cut();
 	}
 
