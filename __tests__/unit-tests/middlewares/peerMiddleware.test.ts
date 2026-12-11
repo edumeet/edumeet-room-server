@@ -1,4 +1,5 @@
 import { createPeerMiddleware } from '../../../src/middlewares/peerMiddleware';
+import { MAX_PRESENCE_CHANGES_PER_MINUTE, RateLimiter } from '../../../src/common/rateLimiter';
 import { PeerContext } from '../../../src/Peer';
 import Room from '../../../src/Room';
 
@@ -18,7 +19,7 @@ test('Should throw on a display name that is not a string', async () => {
 	const room = createRoom();
 	const sut = createPeerMiddleware({ room });
 
-	const peer = { id: 'peer1', displayName: 'Peer One' };
+	const peer = { id: 'peer1', displayName: 'Peer One', presenceChanges: new RateLimiter(MAX_PRESENCE_CHANGES_PER_MINUTE, 60_000) };
 	const message = { method: 'changeDisplayName', data: { displayName: { evil: true } } };
 
 	const context = { peer, message, handled: false } as unknown as PeerContext;
@@ -32,7 +33,7 @@ test('Should throw on an empty display name', async () => {
 	const room = createRoom();
 	const sut = createPeerMiddleware({ room });
 
-	const peer = { id: 'peer1', displayName: 'Peer One' };
+	const peer = { id: 'peer1', displayName: 'Peer One', presenceChanges: new RateLimiter(MAX_PRESENCE_CHANGES_PER_MINUTE, 60_000) };
 	const message = { method: 'changeDisplayName', data: { displayName: '   ' } };
 
 	const context = { peer, message, handled: false } as unknown as PeerContext;
@@ -45,7 +46,7 @@ test('Should throw on an over long display name', async () => {
 	const room = createRoom();
 	const sut = createPeerMiddleware({ room });
 
-	const peer = { id: 'peer1', displayName: 'Peer One' };
+	const peer = { id: 'peer1', displayName: 'Peer One', presenceChanges: new RateLimiter(MAX_PRESENCE_CHANGES_PER_MINUTE, 60_000) };
 	const message = { method: 'changeDisplayName', data: { displayName: 'a'.repeat(129) } };
 
 	const context = { peer, message, handled: false } as unknown as PeerContext;
@@ -58,7 +59,7 @@ test('Should notify peers on a valid display name', async () => {
 	const room = createRoom();
 	const sut = createPeerMiddleware({ room });
 
-	const peer = { id: 'peer1', displayName: 'Peer One' };
+	const peer = { id: 'peer1', displayName: 'Peer One', presenceChanges: new RateLimiter(MAX_PRESENCE_CHANGES_PER_MINUTE, 60_000) };
 	const message = { method: 'changeDisplayName', data: { displayName: 'Peer Two' } };
 
 	const context = { peer, message, handled: false } as unknown as PeerContext;
@@ -74,7 +75,7 @@ test('Should notify peers on a valid display name', async () => {
 test('A display name is cleaned of control characters and broken surrogate pairs before it is stored and sent', async () => {
 	const room = createRoom();
 	const sut = createPeerMiddleware({ room });
-	const peer = { id: 'peer1', displayName: 'Peer One' };
+	const peer = { id: 'peer1', displayName: 'Peer One', presenceChanges: new RateLimiter(MAX_PRESENCE_CHANGES_PER_MINUTE, 60_000) };
 	const change = (displayName: string) =>
 		sut({ peer, message: { method: 'changeDisplayName', data: { displayName } }, handled: false } as unknown as PeerContext, next);
 
@@ -136,7 +137,7 @@ describe('self-reported peer state', () => {
 
 	const send = (room: Room, method: string, data: Record<string, unknown>) => {
 		const sut = createPeerMiddleware({ room });
-		const peer = { id: 'peer1', sendReaction: null, raisedHand: false, recording: false, escapeMeeting: false };
+		const peer = { id: 'peer1', sendReaction: null, raisedHand: false, recording: false, escapeMeeting: false, presenceChanges: new RateLimiter(MAX_PRESENCE_CHANGES_PER_MINUTE, 60_000) };
 		const context = { peer, message: { method, data }, handled: false } as unknown as PeerContext;
 
 		return { context, peer, result: sut(context, next) };

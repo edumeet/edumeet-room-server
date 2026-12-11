@@ -38,6 +38,9 @@ export const MAX_MLS_KEY_PACKAGE_REQUESTS_PER_MINUTE = 20;
 export const MAX_MLS_PROPOSALS_PER_MINUTE = 20;
 // No person sends more than one chat message every two seconds.
 export const MAX_CHAT_MESSAGES_PER_MINUTE = 30;
+// Name, picture, hand, reaction and recording, together: the client sends a reaction every ten
+// seconds at most, and the rest by hand.
+export const MAX_PRESENCE_CHANGES_PER_MINUTE = 30;
 
 /**
  * Bytes within a budget that refills: up to `capacity` at once, `perSecond` after that. For what

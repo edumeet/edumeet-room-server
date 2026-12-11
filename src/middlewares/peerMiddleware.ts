@@ -1,11 +1,17 @@
 import { Logger, Middleware } from 'edumeet-common';
-import { PeerContext } from '../Peer';
+import { Peer, PeerContext } from '../Peer';
 import Room from '../Room';
 import { verifyPeer } from '../common/token';
 import { refreshPeerGroups, updatePeerPermissions } from '../common/authorization';
 import { displayNameText, isValidPicture, isValidReaction } from '../common/textValidation';
 
 const logger = new Logger('PeerMiddleware');
+
+// What a peer changes about itself is passed on to everyone in the room. Not counted for the
+// suspicious-clients report: a participant gets past the limit by clicking the hand button.
+export const takePresenceChange = (peer: Peer): void => {
+	if (!peer.presenceChanges.take()) throw new Error('too many changes');
+};
 
 export const createPeerMiddleware = ({ room }: { room: Room; }): Middleware<PeerContext> => {
 	logger.debug('createPeerMiddleware() [room: %s]', room.sessionId);
@@ -26,6 +32,8 @@ export const createPeerMiddleware = ({ room }: { room: Room; }): Middleware<Peer
 				if (displayName === undefined)
 					throw new Error('invalid display name');
 
+				takePresenceChange(peer);
+
 				peer.displayName = displayName;
 
 				room.notifyPeers('changeDisplayName', {
@@ -44,6 +52,8 @@ export const createPeerMiddleware = ({ room }: { room: Room; }): Middleware<Peer
 				if (!isValidPicture(picture))
 					throw new Error('invalid picture');
 
+				takePresenceChange(peer);
+
 				peer.picture = picture;
 
 				room.notifyPeers('changePicture', {
@@ -61,6 +71,8 @@ export const createPeerMiddleware = ({ room }: { room: Room; }): Middleware<Peer
 
 				if (typeof raisedHand !== 'boolean')
 					throw new Error('invalid raisedHand');
+
+				takePresenceChange(peer);
 
 				peer.raisedHand = raisedHand;
 
@@ -84,6 +96,8 @@ export const createPeerMiddleware = ({ room }: { room: Room; }): Middleware<Peer
 				if (!isValidReaction(reaction))
 					throw new Error('invalid reaction');
 
+				takePresenceChange(peer);
+
 				peer.sendReaction = reaction;
 
 				room.notifyPeers('reaction', {
@@ -102,6 +116,8 @@ export const createPeerMiddleware = ({ room }: { room: Room; }): Middleware<Peer
 
 				if (typeof recording !== 'boolean')
 					throw new Error('invalid recording');
+
+				takePresenceChange(peer);
 
 				peer.recording = recording;
 

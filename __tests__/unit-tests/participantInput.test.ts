@@ -1,5 +1,5 @@
 import 'jest';
-import { ByteBudget, MAX_CHAT_MESSAGES_PER_MINUTE, RateLimiter, WHITEBOARD_BURST_BYTES, WHITEBOARD_BYTES_PER_SECOND } from '../../src/common/rateLimiter';
+import { ByteBudget, MAX_CHAT_MESSAGES_PER_MINUTE, MAX_PRESENCE_CHANGES_PER_MINUTE, RateLimiter, WHITEBOARD_BURST_BYTES, WHITEBOARD_BYTES_PER_SECOND } from '../../src/common/rateLimiter';
 import fs from 'fs';
 import path from 'path';
 import { Socket } from 'socket.io';
@@ -39,6 +39,7 @@ const makePeer = (id: string, permissions: Permission[] = []) => ({
 	id,
 	connections: { items: [] },
 	chatMessages: new RateLimiter(MAX_CHAT_MESSAGES_PER_MINUTE, 60_000),
+	presenceChanges: new RateLimiter(MAX_PRESENCE_CHANGES_PER_MINUTE, 60_000),
 	whiteboardBytes: new ByteBudget(WHITEBOARD_BURST_BYTES, WHITEBOARD_BYTES_PER_SECOND),
 	displayName: id,
 	picture: undefined as unknown,
@@ -70,14 +71,39 @@ describe('3.17 picture', () => {
 			.rejects.toThrow('invalid picture');
 	});
 
-	test('a URL and the empty picture the client sends without one are accepted', async () => {
-		for (const picture of [ 'https://idp.example.org/me.png', '' ]) {
+	test('a path on the eduMEET server and the empty picture the client sends without one are accepted', async () => {
+		for (const picture of [ '', '/images/buddy.svg', '/avatars/a%20b.png' ]) {
+			for (const create of [ createPeerMiddleware, createLobbyPeerMiddleware ]) {
+				const r = room();
+				const peer = makePeer('a');
+
+				await run(create({ room: r }), peer, 'changePicture', { picture });
+				expect(peer.picture).toBe(picture);
+			}
+		}
+	});
+
+	test.each([
+		'https://idp.example.org/me.png',
+		'http://evil.example/x.png',
+		'//evil.example/x.png',
+		'/\\evil.example/x.png',
+		'/\tevil.example/x.png',
+		'/\n/evil.example/x.png',
+		' /images/buddy.svg',
+		'/images/buddy.svg?x=1',
+		'javascript:alert(1)',
+		'data:image/png;base64,AAAA',
+		'images/buddy.svg',
+	])('the picture %p is refused in the room and in the lobby, and nobody is told', async (picture) => {
+		for (const create of [ createPeerMiddleware, createLobbyPeerMiddleware ]) {
 			const r = room();
 			const peer = makePeer('a');
 
-			await run(createPeerMiddleware({ room: r }), peer, 'changePicture', { picture });
-			expect(peer.picture).toBe(picture);
-			expect(r.notifyPeers).toHaveBeenCalledWith('changePicture', { peerId: 'a', picture }, peer);
+			await expect(run(create({ room: r }), peer, 'changePicture', { picture })).rejects.toThrow('invalid picture');
+			expect(peer.picture).toBeUndefined();
+			expect(r.notifyPeers).not.toHaveBeenCalled();
+			expect(r.notifyPeersWithPermission).not.toHaveBeenCalled();
 		}
 	});
 
@@ -99,6 +125,77 @@ describe('3.17 picture', () => {
 		await run(createJoinMiddleware({ room: r }), peer, 'join', { displayName: 'A', picture: { evil: true } });
 		expect(peer.picture).toBeUndefined();
 		expect(r.joinPeer).toHaveBeenCalled();
+	});
+
+	test('a join with a picture on another host joins without one', async () => {
+		const r = {
+			sessionId: 's',
+			lobbyPeers: { items: [] },
+			chatHistory: [],
+			fileHistory: [],
+			countdownTimer: {},
+			drawing: { canvasState: [] },
+			locked: false,
+			getPeers: () => [],
+			getBreakoutRooms: () => [],
+			joinPeer: jest.fn(),
+		} as unknown as Room;
+		const peer = { ...makePeer('a'), closed: false };
+
+		await run(createJoinMiddleware({ room: r }), peer, 'join', { displayName: 'A', picture: 'https://evil.example/x.png' });
+		expect(peer.picture).toBeUndefined();
+		expect(r.joinPeer).toHaveBeenCalled();
+	});
+});
+
+describe('3.17 changes of a participant passed on to everyone', () => {
+	const room = () => ({ sessionId: 's', reactionsEnabled: true, notifyPeers: jest.fn(), notifyPeersWithPermission: jest.fn() }) as unknown as Room;
+	const changes: Array<[ string, Record<string, unknown> ]> = [
+		[ 'changeDisplayName', { displayName: 'B' } ],
+		[ 'changePicture', { picture: '' } ],
+		[ 'raisedHand', { raisedHand: true } ],
+		[ 'reaction', { reaction: 'clap' } ],
+		[ 'recording', { recording: false } ],
+	];
+
+	test('name, picture, hand, reaction and recording share one limit a minute; past it nothing is passed on', async () => {
+		const r = room();
+		const peer = makePeer('a');
+		const sut = createPeerMiddleware({ room: r });
+
+		for (let i = 0; i < MAX_PRESENCE_CHANGES_PER_MINUTE; i++) {
+			const [ method, data ] = changes[i % changes.length];
+
+			await run(sut, peer, method, data);
+		}
+		expect(r.notifyPeers).toHaveBeenCalledTimes(MAX_PRESENCE_CHANGES_PER_MINUTE);
+
+		for (const [ method, data ] of changes)
+			await expect(run(sut, peer, method, data)).rejects.toThrow('too many changes');
+		expect(r.notifyPeers).toHaveBeenCalledTimes(MAX_PRESENCE_CHANGES_PER_MINUTE);
+	});
+
+	test('the same limit holds in the lobby', async () => {
+		const r = room();
+		const peer = makePeer('a');
+		const sut = createLobbyPeerMiddleware({ room: r });
+
+		for (let i = 0; i < MAX_PRESENCE_CHANGES_PER_MINUTE; i++)
+			await run(sut, peer, i % 2 ? 'changePicture' : 'changeDisplayName', i % 2 ? { picture: '' } : { displayName: 'B' });
+
+		await expect(run(sut, peer, 'changeDisplayName', { displayName: 'C' })).rejects.toThrow('too many changes');
+		expect(r.notifyPeersWithPermission).toHaveBeenCalledTimes(MAX_PRESENCE_CHANGES_PER_MINUTE);
+	});
+
+	test('a refused value does not use up the limit', async () => {
+		const r = room();
+		const peer = makePeer('a');
+		const sut = createPeerMiddleware({ room: r });
+
+		for (let i = 0; i < 100; i++)
+			await expect(run(sut, peer, 'changePicture', { picture: 'https://evil.example/x.png' })).rejects.toThrow('invalid picture');
+		await run(sut, peer, 'raisedHand', { raisedHand: true });
+		expect(r.notifyPeers).toHaveBeenCalledTimes(1);
 	});
 });
 
