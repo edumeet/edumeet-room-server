@@ -54,23 +54,32 @@ export const isAllowed = (room: Room, peer: Peer) => {
 	return true;
 };
 
-export const permittedProducer = (source: MediaSourceType, room: Room, peer: Peer) => {
-	if (!source || !Object.values(MediaSourceType).includes(source))
+// The media kind and the permission of every source, for producing and for revoking alike.
+const sourceRules = new Map<string, { kind: string; permission: Permission }>([
+	[ MediaSourceType.MIC, { kind: 'audio', permission: Permission.SHARE_AUDIO } ],
+	[ MediaSourceType.SCREENAUDIO, { kind: 'audio', permission: Permission.SHARE_AUDIO } ],
+	[ MediaSourceType.WEBCAM, { kind: 'video', permission: Permission.SHARE_VIDEO } ],
+	[ MediaSourceType.SCREEN, { kind: 'video', permission: Permission.SHARE_SCREEN } ],
+	[ MediaSourceType.EXTRAVIDEO, { kind: 'video', permission: Permission.SHARE_EXTRA_VIDEO } ],
+	[ MediaSourceType.EXTRAAUDIO, { kind: 'audio', permission: Permission.SHARE_EXTRA_VIDEO } ],
+]);
+
+export const mayProduce = (peer: Peer, source: unknown, kind: unknown): boolean => {
+	const rule = sourceRules.get(source as string);
+
+	return rule !== undefined && rule.kind === kind && peer.hasPermission(rule.permission);
+};
+
+export const permittedProducer = (source: MediaSourceType, kind: unknown, peer: Peer) => {
+	const rule = sourceRules.get(source);
+
+	if (!rule)
 		throw new Error('invalid producer source');
 
-	if ((source === MediaSourceType.MIC || source === MediaSourceType.SCREENAUDIO) && !peer.hasPermission(Permission.SHARE_AUDIO))
-		throw new Error('peer not authorized');
+	if (rule.kind !== kind)
+		throw new Error('invalid producer kind');
 
-	if (source === MediaSourceType.WEBCAM && !peer.hasPermission(Permission.SHARE_VIDEO))
-		throw new Error('peer not authorized');
-
-	if (source === MediaSourceType.SCREEN && !peer.hasPermission(Permission.SHARE_SCREEN))
-		throw new Error('peer not authorized');
-
-	if (source === MediaSourceType.EXTRAVIDEO && !peer.hasPermission(Permission.SHARE_EXTRA_VIDEO))
-		throw new Error('peer not authorized');
-
-	if (source === MediaSourceType.EXTRAAUDIO && !peer.hasPermission(Permission.SHARE_EXTRA_VIDEO))
+	if (!peer.hasPermission(rule.permission))
 		throw new Error('peer not authorized');
 };
 

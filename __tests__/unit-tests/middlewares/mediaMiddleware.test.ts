@@ -214,6 +214,13 @@ describe('the peer-to-peer messages', () => {
 		expect(refused.remote.notify).not.toHaveBeenCalled();
 	});
 
+	test('offer no audio under a video label, peer to peer either', async () => {
+		const { sut, context, remote } = relayContext('peerProduce', { data: { id: 'x', kind: 'audio', rtpParameters: {}, appData: { source: 'webcam' } }, receiver: { hasPermission: jest.fn(() => true) } });
+
+		await expect(sut(context, next)).rejects.toThrow('invalid producer kind');
+		expect(remote.notify).not.toHaveBeenCalled();
+	});
+
 	test('offer no media from a bot', async () => {
 		const { sut, context, remote } = relayContext('peerProduce', { data: { id: 'x', kind: 'audio', rtpParameters: {}, appData: { source: 'mic' } }, sender: { headless: true }, receiver: { hasPermission: jest.fn(() => true) } });
 

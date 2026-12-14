@@ -1,6 +1,6 @@
 import { BotType } from './common/botProfile';
 import { EventEmitter } from 'events';
-import { MediaSourceType, Role } from './common/types';
+import { Role } from './common/types';
 import { Router } from './media/Router';
 import { WebRtcTransport } from './media/WebRtcTransport';
 import { Consumer } from './media/Consumer';
@@ -19,7 +19,7 @@ import {
 import { DataProducer } from './media/DataProducer';
 import { DataConsumer } from './media/DataConsumer';
 import { IOServerConnection, clientAddress } from './common/IOServerConnection';
-import { Permission } from './common/authorization';
+import { Permission, mayProduce } from './common/authorization';
 import { safePromise } from './common/safePromise';
 import { IceServer, getCredentials, getIceServers } from './common/turnCredentials';
 import { RtpCapabilities } from 'mediasoup/types';
@@ -410,30 +410,9 @@ export class Peer extends EventEmitter {
 		if (added.includes(Permission.MODERATE_ROOM)) this.emit('moderatorChanged', true);
 		if (removed.includes(Permission.MODERATE_ROOM)) this.emit('moderatorChanged', false);
 
-		if (removed.includes(Permission.SHARE_AUDIO)) {
+		if (removed.length > 0) {
 			this.producers.forEach((p) => {
-				if (p.appData.source === MediaSourceType.MIC || p.appData.source === MediaSourceType.SCREENAUDIO)
-					p.close();
-			});
-		}
-
-		if (removed.includes(Permission.SHARE_VIDEO)) {
-			this.producers.forEach((p) => {
-				if (p.appData.source === MediaSourceType.WEBCAM)
-					p.close();
-			});
-		}
-
-		if (removed.includes(Permission.SHARE_SCREEN)) {
-			this.producers.forEach((p) => {
-				if (p.appData.source === MediaSourceType.SCREEN)
-					p.close();
-			});
-		}
-
-		if (removed.includes(Permission.SHARE_EXTRA_VIDEO)) {
-			this.producers.forEach((p) => {
-				if (p.appData.source === MediaSourceType.EXTRAVIDEO)
+				if (!mayProduce(this, p.appData.source, p.kind))
 					p.close();
 			});
 		}
