@@ -100,3 +100,65 @@ test('setPermissions() - throws when caller lacks MODERATE_ROOM', async () => {
 
 	await expect(createModeratorMiddleware({ room })(context, next)).rejects.toThrow();
 });
+
+describe('clearChat / clearFiles', () => {
+	const chat = (text: string) => ({ peerId: 'p', displayName: 'P', text, timestamp: 1 });
+	const file = (name: string) => ({ peerId: 'p', displayName: 'P', magnetURI: `magnet:?xt=urn:btih:${name}`, timestamp: 1 });
+
+	const buildRoom = () => {
+		const breakoutA = { sessionId: 'a', chatHistory: [ chat('a') ], fileHistory: [ file('a') ] };
+		const breakoutB = { sessionId: 'b', chatHistory: [ chat('b') ], fileHistory: [ file('b') ] };
+		const room = {
+			sessionId: SESSION_ID,
+			chatHistory: [ chat('main') ],
+			fileHistory: [ file('main') ],
+			breakoutRooms: new Map([ [ 'a', breakoutA ], [ 'b', breakoutB ] ]),
+			notifyPeers: jest.fn(),
+		};
+
+		return { room, breakoutA, breakoutB };
+	};
+
+	const send = async (room: unknown, peer: unknown, method: string, data: Record<string, unknown> = {}) => {
+		const context = { peer, response: {}, message: { method, data } } as unknown as PeerContext;
+
+		await createModeratorMiddleware({ room: room as Room })(context, next);
+
+		return context;
+	};
+
+	test('clearChat empties the chat of the room and of every breakout room', async () => {
+		const { room, breakoutA, breakoutB } = buildRoom();
+		const context = await send(room, makePeer({ permissions: [ Permission.MODERATE_CHAT ] }), 'moderator:clearChat');
+
+		expect(context.handled).toBeTruthy();
+		expect(room.chatHistory).toEqual([]);
+		expect(breakoutA.chatHistory).toEqual([]);
+		expect(breakoutB.chatHistory).toEqual([]);
+		expect(breakoutA.fileHistory).toHaveLength(1);
+		expect(room.notifyPeers).toHaveBeenCalledWith('moderator:clearChat', {});
+	});
+
+	test('clearFiles empties the files of the room and of every breakout room', async () => {
+		const { room, breakoutA, breakoutB } = buildRoom();
+		const context = await send(room, makePeer({ permissions: [ Permission.MODERATE_FILES ] }), 'moderator:clearFiles');
+
+		expect(context.handled).toBeTruthy();
+		expect(room.fileHistory).toEqual([]);
+		expect(breakoutA.fileHistory).toEqual([]);
+		expect(breakoutB.fileHistory).toEqual([]);
+		expect(breakoutA.chatHistory).toHaveLength(1);
+		expect(room.notifyPeers).toHaveBeenCalledWith('moderator:clearFiles', {});
+	});
+
+	test('without the permission nothing is cleared', async () => {
+		const { room, breakoutA } = buildRoom();
+		const peer = makePeer();
+
+		await expect(send(room, peer, 'moderator:clearChat')).rejects.toThrow('peer not authorized');
+		await expect(send(room, peer, 'moderator:clearFiles')).rejects.toThrow('peer not authorized');
+		expect(room.chatHistory).toHaveLength(1);
+		expect(breakoutA.chatHistory).toHaveLength(1);
+		expect(breakoutA.fileHistory).toHaveLength(1);
+	});
+});

@@ -27,7 +27,10 @@ export const createModeratorMiddleware = ({ room }: { room: Room; }): Middleware
 				if (!peer.hasPermission(Permission.MODERATE_CHAT))
 					throw new Error('peer not authorized');
 
+				// The clients empty the chat of every session, breakout rooms included, so the
+				// server does too: what a breakout room kept would come back for its next joiner.
 				room.chatHistory.length = 0;
+				room.breakoutRooms.forEach((b) => (b.chatHistory.length = 0));
 				room.notifyPeers('moderator:clearChat', {});
 				context.handled = true;
 
@@ -39,6 +42,7 @@ export const createModeratorMiddleware = ({ room }: { room: Room; }): Middleware
 					throw new Error('peer not authorized');
 
 				room.fileHistory.length = 0;
+				room.breakoutRooms.forEach((b) => (b.fileHistory.length = 0));
 				room.notifyPeers('moderator:clearFiles', {});
 				context.handled = true;
 
