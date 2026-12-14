@@ -470,9 +470,11 @@ Media nodes can be run by other organisations, which is why this is opt-in. It a
 - **Type:** `object`, optional
 - **Default:** off
 - **Description:** The room-server writes client addresses to a file when clients repeatedly open
-  short connections, hit a server-side limit (including when a session recovery is refused), or
-  stop reading data sent to them. It does not block clients. Operators decide what to do with the
-  file, for example a temporary firewall ban.
+  short connections or hit a server-side limit (including when a session recovery is refused). It
+  does not block clients. Operators decide what to do with the file, for example a temporary
+  firewall ban. A connection that the room-server cuts because the client does not read what it is
+  sent does not count, also not as a short connection: what waits for a client is mostly what
+  others in the room send.
 
 | Field | Type | Default | Description |
 | :--- | :--- | :--- | :--- |

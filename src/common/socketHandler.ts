@@ -4,7 +4,7 @@ import { IOServerConnection } from './IOServerConnection';
 import { normalizeMeetingToken } from './meetingToken';
 import { asBotId } from './botProfile';
 import { isValidPeerId } from './textValidation';
-import { connectionEnded, limitHit } from './suspiciousClients';
+import { connectionCut, connectionEnded, limitHit } from './suspiciousClients';
 import { resolveClientIp } from './clientAddress';
 import { ownSession, sessionOwner } from './recoveryAdapter';
 
@@ -158,7 +158,7 @@ export const socketHandler = (socket: Socket) => {
 	const connectedAt = Date.now();
 
 	socket.once('disconnect', () => connectionEnded(socketConnection, Date.now() - connectedAt));
-	socketConnection.once('notReading', () => limitHit(resolveClientIp(socketConnection.address)));
+	socketConnection.once('cut', () => connectionCut(socketConnection));
 
 	void serverManager.handleConnection(
 		socketConnection,

@@ -16,7 +16,7 @@ jest.mock('fs', () => ({
 	},
 }));
 
-import { connectionEnded, limitHit, resetSuspiciousClients, roomStateSent, SUSPICIOUS_CLIENTS_DEFAULTS } from '../../../src/common/suspiciousClients';
+import { connectionCut, connectionEnded, limitHit, resetSuspiciousClients, roomStateSent, SUSPICIOUS_CLIENTS_DEFAULTS } from '../../../src/common/suspiciousClients';
 import type { Peer } from '../../../src/Peer';
 
 const FILE = '/usr/src/app/suspicious/suspicious-ips.log';
@@ -72,6 +72,28 @@ test('Connections that were not handed the state of a room do not count', () => 
 	for (let i = 0; i < 1000; i++) connectionEnded(connectionFrom('198.51.100.9', false), 100, T0);
 
 	expect(mockAppended).toEqual([]);
+});
+
+test('Connections the server cut for not reading do not count, however short', () => {
+	for (let i = 0; i < 1000; i++) {
+		const connection = connectionFrom('198.51.100.3');
+
+		connectionCut(connection);
+		connectionEnded(connection, 500, T0);
+	}
+
+	expect(mockAppended).toEqual([]);
+});
+
+test('Only the connection that was cut is left out, not others from its address', () => {
+	const cut = connectionFrom('203.0.113.7');
+
+	connectionCut(cut);
+	connectionEnded(cut, 1_000, T0);
+	for (let i = 0; i <= maxShortConnections; i++) connectionEnded(connectionFrom('203.0.113.7'), 1_000, T0 + i);
+
+	expect(mockAppended).toHaveLength(1);
+	expect(mockAppended[0].line).toContain(`short_connections=${maxShortConnections + 1} `);
 });
 
 test('The count starts again in a new window', () => {
