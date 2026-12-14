@@ -41,9 +41,13 @@ export const displayNameText = (value: unknown): string | undefined => {
 	return isValidText(name, MAX_DISPLAY_NAME_LENGTH) ? name : undefined;
 };
 
-// An empty picture means none; the client sends '' when it has no picture.
+// An empty picture means none; the client sends '' when it has no picture. Otherwise only a path
+// on the eduMEET server: any other address makes every viewer's browser call a host the
+// participant chose. A backslash, a tab or a line break would turn '/' into '//' in the browser.
+const SAME_ORIGIN_PATH = /^\/(?![/\\])[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$/;
+
 export const isValidPicture = (value: unknown): value is string =>
-	typeof value === 'string' && value.length <= MAX_PICTURE_LENGTH;
+	typeof value === 'string' && value.length <= MAX_PICTURE_LENGTH && (value === '' || SAME_ORIGIN_PATH.test(value));
 
 // A magnet link is printable ASCII: names and addresses in it are percent-encoded.
 const MAGNET_CHARACTERS = /^[\x21-\x7E]+$/;
