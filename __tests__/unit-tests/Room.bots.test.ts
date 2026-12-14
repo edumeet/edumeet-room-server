@@ -236,13 +236,23 @@ describe('a headless peer and the meeting token', () => {
 });
 
 describe('a headless peer sent to a breakout room', () => {
-	const roomWithBreakout = () => {
+	const roomWithBreakout = (defaultPermissions: string[] = [ 'CHANGE_ROOM' ]) => {
 		const room = makeRoom();
 		const breakout = new BreakoutRoom({ parent: room, name: 'b' });
 
+		room.defaultRole = { name: 'Default', permissions: defaultPermissions.map((name) => ({ name })) } as unknown as Room['defaultRole'];
 		room.breakoutRooms.set(breakout.sessionId, breakout);
 
 		return { room, breakout };
+	};
+
+	const botFor = (id: string, sessionId: string, botVerified = false): Peer => {
+		const bot = new Peer({ id, sessionId: 's', reconnectKey: 'k', headless: true, botVerified, botSessionId: sessionId });
+
+		jest.spyOn(bot, 'notify').mockImplementation(() => undefined);
+		created.push(bot);
+
+		return bot;
 	};
 
 	test('is placed there before it is announced, and listed with that session', () => {
@@ -272,6 +282,69 @@ describe('a headless peer sent to a breakout room', () => {
 		expect(bot.notify).toHaveBeenCalledWith({ method: 'botRejected', data: { reason: 'sessionNotOpen' } });
 		expect(bot.closed).toBe(true);
 		expect(room.peers.items).not.toContain(bot);
+	});
+
+	test('without the tenant\'s key, is refused where participants may not change rooms on their own', () => {
+		for (const defaultPermissions of [ [ 'SEND_CHAT' ], [] ]) {
+			const { room, breakout } = roomWithBreakout(defaultPermissions);
+			const bot = botFor(`bbot-${defaultPermissions.length}`, breakout.sessionId);
+
+			room.joinPeer(bot);
+
+			expect(bot.notify).toHaveBeenCalledWith({ method: 'botRejected', data: { reason: 'botsNotAllowed' } });
+			expect(bot.closed).toBe(true);
+			expect(breakout.peers.items).not.toContain(bot);
+			expect(room.peers.items).not.toContain(bot);
+		}
+	});
+
+	test('without the tenant\'s key, is refused once breakout rooms are switched off, also for one still open', () => {
+		const { room, breakout } = roomWithBreakout();
+
+		room.breakoutsEnabled = false;
+		const bot = botFor('bbot-off', breakout.sessionId);
+		const recorder = botFor('vbot-off', breakout.sessionId, true);
+
+		room.joinPeer(bot);
+		room.joinPeer(recorder);
+
+		expect(bot.notify).toHaveBeenCalledWith({ method: 'botRejected', data: { reason: 'botsNotAllowed' } });
+		expect(bot.closed).toBe(true);
+		expect(breakout.peers.items).toContain(recorder);
+	});
+
+	test('without the tenant\'s key, is refused in a room without a default role', () => {
+		const { room, breakout } = roomWithBreakout();
+
+		room.defaultRole = undefined;
+		const bot = botFor('bbot-norole', breakout.sessionId);
+
+		room.joinPeer(bot);
+
+		expect(bot.notify).toHaveBeenCalledWith({ method: 'botRejected', data: { reason: 'botsNotAllowed' } });
+		expect(bot.closed).toBe(true);
+	});
+
+	test('without the tenant\'s key, is told it is not allowed before it learns whether the session exists', () => {
+		const { room } = roomWithBreakout([ 'SEND_CHAT' ]);
+		const bot = botFor('bbot-guess', 'no-such-session');
+
+		room.joinPeer(bot);
+
+		expect(bot.notify).toHaveBeenCalledWith({ method: 'botRejected', data: { reason: 'botsNotAllowed' } });
+	});
+
+	test('with the tenant\'s key (a recorder, streamer or transcriber), is placed there whatever the default role', () => {
+		for (const defaultPermissions of [ [ 'SEND_CHAT' ], [] ]) {
+			const { room, breakout } = roomWithBreakout(defaultPermissions);
+			const bot = botFor(`vbot-${defaultPermissions.length}`, breakout.sessionId, true);
+
+			room.joinPeer(bot);
+
+			expect(bot.closed).toBe(false);
+			expect(bot.sessionId).toBe(breakout.sessionId);
+			expect(breakout.peers.items).toContain(bot);
+		}
 	});
 
 	test('a participant ignores any session named at connection', () => {

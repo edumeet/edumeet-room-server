@@ -716,6 +716,14 @@ export default class Room extends EventEmitter {
 		if (peer.headless) {
 			// Placed before the announcement, so peerInfo carries the right session.
 			if (peer.botSessionId) {
+				// A bot without the tenant's key goes where any participant may go on their own.
+				if (!peer.botVerified && (!this.breakoutsEnabled || !this.defaultRole?.permissions.some((p) => p.name === Permission.CHANGE_ROOM))) {
+					peer.notify({ method: 'botRejected', data: { reason: 'botsNotAllowed' } });
+					peer.close();
+
+					return;
+				}
+
 				const breakout = this.breakoutRooms.get(peer.botSessionId);
 
 				if (!breakout) {
