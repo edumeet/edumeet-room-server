@@ -1,7 +1,8 @@
 import { Logger, Middleware } from 'edumeet-common';
 import { PeerContext } from '../Peer';
 import Room from '../Room';
-import { MlsGroup } from '../mls/MlsGroup';
+import { CommitResult, MlsGroup } from '../mls/MlsGroup';
+import { isCommit, isGroupInfo, readMlsHeader } from '../mls/mlsHeader';
 import { addressOf, limitHit } from '../common/suspiciousClients';
 
 const logger = new Logger('MlsMiddleware');
@@ -12,7 +13,7 @@ const BUSY_RETRY_MS = 5_000;
 
 // The client sends these only in a room with end-to-end encryption on, which the room tells it.
 // In any other room they would only be relayed to the others and kept for recovery.
-const MLS_METHODS = new Set([ 'mlsJoin', 'mlsEpoch', 'mlsGroupInfo', 'mlsCommit', 'mlsKeyPackage', 'mlsKeyPackages', 'mlsProposal' ]);
+const MLS_METHODS = new Set([ 'mlsJoin', 'mlsEpoch', 'mlsGroupInfo', 'mlsCommit', 'mlsReject', 'mlsKeyPackage', 'mlsKeyPackages', 'mlsProposal' ]);
 
 type PeerLike = PeerContext['peer'];
 
@@ -28,10 +29,11 @@ const MAX_WELCOME_TO = 64;
 const isPeerIdList = (value: unknown): value is string[] =>
 	Array.isArray(value) && value.length <= MAX_WELCOME_TO && value.every((id) => typeof id === 'string');
 
-// The MLS delivery service. The server stores opaque GroupInfo and KeyPackage bytes, orders commits by epoch, and
-// relays commits, Welcomes and proposals with the sender id stamped by the server. It reads none
-// of it. A room participant that sends a malformed commit can still desynchronise the group, as it
-// can disrupt a room in other ways; the server is trusted for membership, not for secrecy.
+// The MLS delivery service. The server stores GroupInfo and KeyPackage bytes, orders commits by
+// epoch, and relays commits, Welcomes and proposals with the sender id stamped by the server. Of a
+// commit and a GroupInfo it reads the public header, to take only a commit of the group at the
+// epoch it names together with the GroupInfo of the epoch it creates; the content stays opaque.
+// The server is trusted for membership, not for secrecy.
 export const createMlsMiddleware = ({ room }: { room: Room; }): Middleware<PeerContext> => {
 	logger.debug('createMlsMiddleware() [room: %s]', room.sessionId);
 
@@ -93,7 +95,8 @@ export const createMlsMiddleware = ({ room }: { room: Room; }): Middleware<PeerC
 
 				watch(peer);
 
-				const accepted = group.publish(peer.id, epoch, groupInfo);
+				const header = readMlsHeader(groupInfo);
+				const accepted = isGroupInfo(header) && header.epoch === epoch && group.publish(peer.id, epoch, groupInfo, header.groupId);
 
 				context.response = { accepted, epoch: group.epoch ?? -1 };
 				context.handled = true;
@@ -109,10 +112,24 @@ export const createMlsMiddleware = ({ room }: { room: Room; }): Middleware<PeerC
 
 				watch(peer);
 
-				const result = group.commit(peer.id, epoch, groupInfo);
+				let result: CommitResult | undefined = group.commitRefusal(peer.id, epoch);
+
+				if (!result) {
+					const commitHeader = readMlsHeader(commit);
+					const groupInfoHeader = readMlsHeader(groupInfo);
+
+					if (isCommit(commitHeader) && isGroupInfo(groupInfoHeader) && commitHeader.epoch === epoch &&
+						groupInfoHeader.epoch === epoch + 1 && groupInfoHeader.groupId === commitHeader.groupId) {
+						result = group.commit(peer.id, epoch, groupInfo, Date.now(), commitHeader.groupId);
+					} else {
+						logger.debug('mlsCommit refused, not a commit with the GroupInfo it creates [peerId: %s, epoch: %s]', peer.id, epoch);
+
+						result = { accepted: false, epoch: group.epoch ?? -1 };
+					}
+				}
 
 				if (result.accepted) {
-					room.notifyPeers('mlsCommit', { fromPeerId: peer.id, epoch: result.epoch, commit }, peer);
+					room.notifyPeers('mlsCommit', { fromPeerId: peer.id, epoch: result.epoch, seq: group.lastCommitSeq, commit }, peer);
 
 					if (welcome) {
 						for (const id of new Set(welcomeTo as string[])) {
@@ -123,6 +140,21 @@ export const createMlsMiddleware = ({ room }: { room: Room; }): Middleware<PeerC
 						}
 					}
 				}
+
+				context.response = result;
+				context.handled = true;
+
+				break;
+			}
+
+			case 'mlsReject': {
+				const { seq } = data;
+
+				if (!isEpoch(seq)) throw new Error('invalid reject');
+
+				const result = group.reject(peer.id, seq);
+
+				if (result.rolledBack) room.notifyPeers('mlsRollback', { epoch: result.epoch }, peer);
 
 				context.response = result;
 				context.handled = true;
