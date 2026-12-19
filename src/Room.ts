@@ -538,6 +538,17 @@ export default class Room extends EventEmitter {
 		return this.timeLimitEndsAt === undefined ? undefined : Math.max(0, this.timeLimitEndsAt - Date.now());
 	}
 
+	public liftTimeLimitFor(peer: Peer): void {
+		if (this.timeLimitEndsAt === undefined || !peer.managedId || peer.headless) return;
+
+		logger.info('liftTimeLimitFor() signed-in participant [id: %s, peerId: %s]', this.id, peer.id);
+
+		clearTimeout(this.#timeLimitTimer);
+		this.timeLimitEndsAt = undefined;
+		this.timeLimitMinutes = undefined;
+		this.notifyPeers('timeLimitLifted', {});
+	}
+
 	private endForTimeLimit(): void {
 		logger.info('endForTimeLimit() [id: %s, minutes: %s]', this.id, this.timeLimitMinutes);
 
@@ -791,6 +802,7 @@ export default class Room extends EventEmitter {
 		}
 
 		this.peers.add(peer);
+		this.liftTimeLimitFor(peer);
 
 		// Everyone sees who moderates, so a change is announced to the others; the peer itself
 		// learns it from its own permissionAdded / permissionRemoved

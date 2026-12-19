@@ -48,8 +48,6 @@ export const createJoinMiddleware = ({ room }: { room: Room; }): Middleware<Peer
 					response.maxFileSize = room.maxFileSize;
 				if (room.tracker)
 					response.tracker = room.tracker;
-				if (room.timeLimitEndsAt !== undefined)
-					response.timeLimit = { minutes: room.timeLimitMinutes, remaining: room.timeLimitRemaining };
 
 				room.joinPeer(peer);
 				roomStateSent(peer);
@@ -64,6 +62,9 @@ export const createJoinMiddleware = ({ room }: { room: Room; }): Middleware<Peer
 
 				// The session the peer is actually in; a bot may have been placed in a breakout.
 				response.sessionId = peer.sessionId;
+
+				if (room.timeLimitEndsAt !== undefined)
+					response.timeLimit = { minutes: room.timeLimitMinutes, remaining: room.timeLimitRemaining };
 
 				if (!peer.headless && room.managedId && room.botProviders.length > 0) {
 					response.botProviders = room.botJobs.providers();

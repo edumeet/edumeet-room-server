@@ -97,3 +97,14 @@ test('A joiner of a room without a time limit is told nothing about one', async 
 
 	expect(context.response).not.toHaveProperty('timeLimit');
 });
+
+test('A joiner who lifts the time limit is told nothing about one', async () => {
+	const { room, context, sut } = setup([]);
+
+	Object.assign(room, { timeLimitEndsAt: 1, timeLimitMinutes: 40, timeLimitRemaining: 90_000 });
+	(room.joinPeer as jest.Mock).mockImplementation(() => Object.assign(room, { timeLimitEndsAt: undefined }));
+
+	await sut(context, next);
+
+	expect(context.response).not.toHaveProperty('timeLimit');
+});

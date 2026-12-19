@@ -162,6 +162,7 @@ export const createPeerMiddleware = ({ room }: { room: Room; }): Middleware<Peer
 					peer.groupIds = [];
 
 					updatePeerPermissions(room, peer);
+					room.liftTimeLimitFor(peer);
 
 					// Read in the background: the client gives up on a request after 3 seconds.
 					refreshPeerGroups(room, peer, false);
