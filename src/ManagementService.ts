@@ -445,6 +445,7 @@ export default class ManagementService {
 				endToEndEncryption: fdata.endToEndEncryptionLock
 					? Boolean(fdata.endToEndEncryption)
 					: Boolean(fdata.endToEndEncryption ?? config.defaultRoomSettings?.endToEndEncryption),
+				maxMeetingMinutesUnmanaged: fdata.maxMeetingMinutesUnmanaged ?? undefined,
 				logo: fdata.logo || '',
 				background: fdata.background || ''
 			};

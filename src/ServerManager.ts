@@ -642,6 +642,9 @@ export default class ServerManager {
 				}
 			}
 
+			if (!room.managedId)
+				room.startTimeLimit(managedRoom?.maxMeetingMinutesUnmanaged ?? config.defaultRoomSettings?.maxMeetingMinutesUnmanaged);
+
 			room.resolveRoomReady();
 		} catch (error) {
 			logger.error(

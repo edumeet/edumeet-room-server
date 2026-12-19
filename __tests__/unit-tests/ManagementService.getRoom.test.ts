@@ -36,6 +36,7 @@ import ServerManager from '../../src/ServerManager';
 import MediaService from '../../src/MediaService';
 import Room from '../../src/Room';
 import { Peer } from '../../src/Peer';
+import { getConfig } from '../../src/Config';
 
 const TENANT = 7;
 // Role ids as getRoom hands them out: strings, whatever the management server's database.
@@ -104,7 +105,7 @@ const setup = (rooms: Record<string, object>, defaults?: object) => {
 		return notify.mock.calls.map(([ notification ]) => notification.method);
 	};
 
-	return { managementService, enter };
+	return { managementService, enter, liveRooms };
 };
 
 beforeEach(() => {
@@ -170,5 +171,59 @@ describe('entering a room of a tenant with defaults but no default role', () => 
 		const { enter } = setup({}, { lockedUnmanaged: true });
 
 		expect(await enter('anything')).toContain('enteredLobby');
+	});
+});
+
+describe('the time limit of ad-hoc rooms', () => {
+	const config = getConfig();
+	const original = config.defaultRoomSettings;
+
+	const limitOf = async (rooms: Record<string, object>, defaults: object | undefined, roomId: string) => {
+		const { enter, liveRooms } = setup(rooms, defaults);
+
+		await enter(roomId);
+
+		return liveRooms.get(`${TENANT}/${roomId}`)?.timeLimitMinutes;
+	};
+
+	const serverLimit = (minutes?: number) => {
+		config.defaultRoomSettings = { ...original, maxMeetingMinutesUnmanaged: minutes };
+	};
+
+	afterEach(() => {
+		config.defaultRoomSettings = original;
+	});
+
+	test('without a value anywhere there is no limit', async () => {
+		serverLimit(undefined);
+
+		expect(await limitOf({}, { lockedUnmanaged: false }, 'anything')).toBeUndefined();
+		expect(await limitOf({}, undefined, 'other')).toBeUndefined();
+	});
+
+	test('the room-server value applies when the tenant has no defaults or no value', async () => {
+		serverLimit(40);
+
+		expect(await limitOf({}, undefined, 'anything')).toBe(40);
+		expect(await limitOf({}, { lockedUnmanaged: false, maxMeetingMinutesUnmanaged: null }, 'other')).toBe(40);
+	});
+
+	test('the tenant value wins over the room-server value, and tenant 0 is no limit', async () => {
+		serverLimit(40);
+
+		expect(await limitOf({}, { lockedUnmanaged: false, maxMeetingMinutesUnmanaged: 15 }, 'anything')).toBe(15);
+		expect(await limitOf({}, { lockedUnmanaged: false, maxMeetingMinutesUnmanaged: 0 }, 'other')).toBeUndefined();
+	});
+
+	test('a locked ad-hoc room has the limit too', async () => {
+		serverLimit(undefined);
+
+		expect(await limitOf({}, { lockedUnmanaged: true, maxMeetingMinutesUnmanaged: 15 }, 'anything')).toBe(15);
+	});
+
+	test('a managed room has no limit', async () => {
+		serverLimit(40);
+
+		expect(await limitOf({ physics: { id: 12, locked: false } }, { lockedUnmanaged: false, maxMeetingMinutesUnmanaged: 15 }, 'physics')).toBeUndefined();
 	});
 });

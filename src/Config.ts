@@ -68,6 +68,7 @@ export interface Config {
 		endToEndEncryption?: boolean;
 		tracker?: string;
 		maxFileSize?: number;
+		maxMeetingMinutesUnmanaged?: number;
 	};
 	mediaNodes?: MediaNodeConfig[];
 	countryToRegion?: Record<string, string | string[]>;
