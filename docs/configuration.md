@@ -278,7 +278,7 @@ grant or revoke roles.
 | `maxFileSize` | `integer` | Maximum uploaded file size in bytes. Default: `100,000,000` bytes (100 MB). |
 | `endToEndEncryption` | `boolean` | Whether media in rooms is end-to-end encrypted by default. Requires a Chromium based browser; other browsers are refused entry to an encrypted room. |
 | `reactionsEnabled` | `boolean` | Whether reactions are enabled by default (true if omitted) |
-| `maxMeetingMinutesUnmanaged` | `integer` | Longest meeting in an unmanaged room (a room without a room entry in the management service), in minutes, counted from when the room opens. When the time is up, the room server ends the meeting for everyone. Participants get a warning one minute before. Omitted or `0`: no limit. At most `1440` (24 hours); a larger value counts as `1440`. A tenant defaults value, when it is set, takes precedence over this value; tenant `0` means no limit. Managed rooms have no limit. |
+| `maxMeetingMinutesUnmanaged` | `integer` | Longest meeting in an unmanaged room (a room without a room entry in the management service), in minutes, counted from when the room opens. When the time is up, the room server ends the meeting for everyone. Participants get a warning one minute before. Omitted or `0`: no limit. At most `1440` (24 hours); a larger value counts as `1440`. A signed-in participant (not a bot) who joins the meeting, or signs in during it, lifts the limit for the rest of that meeting. A tenant defaults value, when it is set, takes precedence over this value; tenant `0` means no limit. Managed rooms have no limit. |
 
 #### `endToEndEncryption` precedence
 

@@ -1,12 +1,17 @@
 import 'jest';
+
+jest.mock('../../src/common/token', () => ({
+	verifyPeer: (token?: string) => token || undefined
+}));
+
 import Room from '../../src/Room';
-import { Peer } from '../../src/Peer';
+import { Peer, PeerContext } from '../../src/Peer';
 import MediaService from '../../src/MediaService';
 
 const created: Peer[] = [];
 
-const makePeer = (): Peer => {
-	const peer = new Peer({ id: `p-${created.length}`, sessionId: 's', reconnectKey: 'k' });
+const makePeer = ({ managedId, headless }: { managedId?: string, headless?: boolean } = {}): Peer => {
+	const peer = new Peer({ id: `p-${created.length}`, sessionId: 's', reconnectKey: 'k', managedId, headless });
 
 	jest.spyOn(peer, 'notify').mockImplementation(() => undefined);
 	created.push(peer);
@@ -16,8 +21,10 @@ const makePeer = (): Peer => {
 
 const makeRoom = (): Room => new Room({ id: 'r', tenantId: 1, mediaService: {} as unknown as MediaService });
 
-const toldTimeLimit = (peer: Peer): boolean =>
-	(peer.notify as jest.Mock).mock.calls.some(([ n ]) => n.method === 'timeLimitReached');
+const told = (peer: Peer, method: string): boolean =>
+	(peer.notify as jest.Mock).mock.calls.some(([ n ]) => n.method === method);
+
+const toldTimeLimit = (peer: Peer): boolean => told(peer, 'timeLimitReached');
 
 beforeEach(() => {
 	jest.useFakeTimers();
@@ -121,6 +128,59 @@ describe('Room.startTimeLimit()', () => {
 		expect(room.closed).toBe(false);
 
 		jest.advanceTimersByTime(1);
+		expect(room.closed).toBe(true);
+	});
+});
+
+describe('a signed-in participant', () => {
+	test('who joins lifts the limit for the rest of the meeting, and everyone is told', () => {
+		const room = makeRoom();
+		const guest = makePeer();
+		const member = makePeer({ managedId: '42' });
+
+		room.startTimeLimit(1);
+		room.joinPeer(guest);
+		expect(room.timeLimitEndsAt).toBeDefined();
+
+		room.joinPeer(member);
+
+		expect(room.timeLimitEndsAt).toBeUndefined();
+		expect(room.timeLimitMinutes).toBeUndefined();
+		expect(told(guest, 'timeLimitLifted')).toBe(true);
+		jest.advanceTimersByTime(24 * 60 * 60_000);
+		expect(room.closed).toBe(false);
+		expect(toldTimeLimit(guest)).toBe(false);
+		room.close();
+	});
+
+	test('who signs in during the meeting lifts the limit', async () => {
+		const room = makeRoom();
+		const guest = makePeer();
+
+		room.startTimeLimit(1);
+		room.joinPeer(guest);
+
+		await guest.pipeline.execute({ peer: guest, message: { method: 'updateToken', data: { token: '42' } }, response: {}, handled: false } as unknown as PeerContext);
+
+		expect(room.timeLimitEndsAt).toBeUndefined();
+		expect(told(guest, 'timeLimitLifted')).toBe(true);
+		jest.advanceTimersByTime(60_000);
+		expect(room.closed).toBe(false);
+		room.close();
+	});
+
+	test('that is a bot does not lift the limit', () => {
+		const room = makeRoom();
+		const guest = makePeer();
+		const bot = makePeer({ managedId: '42', headless: true });
+
+		room.startTimeLimit(1);
+		room.joinPeer(guest);
+		room.joinPeer(bot);
+
+		expect(room.timeLimitEndsAt).toBeDefined();
+		expect(told(guest, 'timeLimitLifted')).toBe(false);
+		jest.advanceTimersByTime(60_000);
 		expect(room.closed).toBe(true);
 	});
 });
