@@ -48,6 +48,8 @@ export const createJoinMiddleware = ({ room }: { room: Room; }): Middleware<Peer
 					response.maxFileSize = room.maxFileSize;
 				if (room.tracker)
 					response.tracker = room.tracker;
+				if (room.timeLimitEndsAt !== undefined)
+					response.timeLimit = { minutes: room.timeLimitMinutes, remaining: room.timeLimitRemaining };
 
 				room.joinPeer(peer);
 				roomStateSent(peer);

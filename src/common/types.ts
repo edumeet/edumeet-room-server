@@ -167,6 +167,7 @@ export type ManagedRoom = {
 	localRecordingEnabled: boolean;
 	meetingsOnly?: boolean;
 	endToEndEncryption?: boolean;
+	maxMeetingMinutesUnmanaged?: number;
 
 	// Video settings
 	videoCodec?: VideoCodec;
@@ -296,6 +297,7 @@ export type Default = {
 	filesharingEnabledLock: boolean | undefined,
 	tracker: string,
 	maxFileSize: string, // number,
+	maxMeetingMinutesUnmanaged: number | null | undefined,
 	background: string,
 	logo: string,
 	defaultRoleId: string, // number,

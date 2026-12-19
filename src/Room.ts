@@ -43,6 +43,8 @@ const ROUTER_RETRY_INTERVAL = 10_000;
 // minutes keeps it valid while the room is in use; the room reports once more when it empties.
 export const MEETING_ACTIVITY_INTERVAL = 5 * 60_000;
 
+const MAX_MEETING_MINUTES = 1440;
+
 interface RouterAssignment {
 	retry?: ReturnType<typeof setTimeout>;
 	running?: Promise<void>;
@@ -154,6 +156,9 @@ export default class Room extends EventEmitter {
 	// eslint-disable-next-line no-unused-vars
 	public loadGroupIds?: (userId: string) => Promise<string[]> | undefined;
 	#meetingActivityTimer?: ReturnType<typeof setInterval>;
+	public timeLimitMinutes?: number;
+	public timeLimitEndsAt?: number;
+	#timeLimitTimer?: ReturnType<typeof setTimeout>;
 	public tracker?: string; // Torrent tracker
 	public maxFileSize = 100_000_000; // Torrent tracker
 	public promoteOnHostJoin = false; // Possibly updated by the management service
@@ -314,6 +319,7 @@ export default class Room extends EventEmitter {
 		logger.debug('close() [id: %s]', this.id);
 
 		this.closed = true;
+		clearTimeout(this.#timeLimitTimer);
 		this.botJobs.close();
 
 		if (this.activeMeetingToken) this.sendMeetingActivity();
@@ -512,6 +518,33 @@ export default class Room extends EventEmitter {
 	private stopMeetingActivity(): void {
 		clearInterval(this.#meetingActivityTimer);
 		this.#meetingActivityTimer = undefined;
+	}
+
+	public startTimeLimit(minutes: unknown): void {
+		const limit = Math.min(Number(minutes), MAX_MEETING_MINUTES);
+
+		if (this.closed || this.timeLimitEndsAt !== undefined || !Number.isFinite(limit) || limit <= 0) return;
+
+		this.timeLimitMinutes = limit;
+		this.timeLimitEndsAt = this.creationTimestamp + (limit * 60_000);
+
+		logger.debug('startTimeLimit() [id: %s, minutes: %s]', this.id, limit);
+
+		this.#timeLimitTimer = setTimeout(() => this.endForTimeLimit(), this.timeLimitRemaining);
+		this.#timeLimitTimer.unref();
+	}
+
+	public get timeLimitRemaining(): number | undefined {
+		return this.timeLimitEndsAt === undefined ? undefined : Math.max(0, this.timeLimitEndsAt - Date.now());
+	}
+
+	private endForTimeLimit(): void {
+		logger.info('endForTimeLimit() [id: %s, minutes: %s]', this.id, this.timeLimitMinutes);
+
+		[ ...this.peers.items, ...this.pendingPeers.items, ...this.lobbyPeers.items ]
+			.forEach((p) => p.notify({ method: 'timeLimitReached', data: {} }));
+
+		this.close();
 	}
 
 	private rejectMeetingToken(peer: Peer, refusal: MeetingTokenRefusal): void {

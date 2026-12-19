@@ -79,3 +79,21 @@ test('A joiner made moderator while joining, as the last moderator left meanwhil
 		{ id: 'a', displayName: 'a' }, { id: 'b', displayName: 'b' }, { id: 'c', displayName: 'c' },
 	]);
 });
+
+test('A joiner of a room with a time limit is told the limit and the time left', async () => {
+	const { room, context, sut } = setup([]);
+
+	Object.assign(room, { timeLimitEndsAt: 1, timeLimitMinutes: 40, timeLimitRemaining: 90_000 });
+
+	await sut(context, next);
+
+	expect(context.response.timeLimit).toEqual({ minutes: 40, remaining: 90_000 });
+});
+
+test('A joiner of a room without a time limit is told nothing about one', async () => {
+	const { context, sut } = setup([]);
+
+	await sut(context, next);
+
+	expect(context.response).not.toHaveProperty('timeLimit');
+});
