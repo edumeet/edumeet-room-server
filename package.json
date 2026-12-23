@@ -61,8 +61,7 @@
 		"utf-8-validate": "^6.0.6"
 	},
 	"resolutions": {
-		"strip-ansi": "6.0.1",
-		"ws@npm:~8.21.0": "npm:^8.23.1"
+		"strip-ansi": "6.0.1"
 	},
 	"packageManager": "yarn@4.13.0"
 }
