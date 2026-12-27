@@ -5,10 +5,11 @@ import { BaseConnection } from 'edumeet-common';
 type FakeService = { find: jest.Mock; get: jest.Mock; create: jest.Mock; on: jest.Mock };
 
 const mockServices: Record<string, FakeService> = {};
+const mockSocket = { connected: true, on: jest.fn(), io: { on: jest.fn() }, connect: jest.fn(), disconnect: jest.fn() };
 
 jest.mock('socket.io-client', () => ({
 	__esModule: true,
-	default: () => ({ on: jest.fn(), io: { on: jest.fn() }, connect: jest.fn(), disconnect: jest.fn() })
+	default: () => mockSocket
 }));
 jest.mock('@feathersjs/socketio-client', () => ({ __esModule: true, default: () => () => undefined }));
 jest.mock('@feathersjs/authentication-client', () => ({ __esModule: true, default: () => () => undefined }));
@@ -225,5 +226,65 @@ describe('the time limit of ad-hoc rooms', () => {
 		serverLimit(40);
 
 		expect(await limitOf({ physics: { id: 12, locked: false } }, { lockedUnmanaged: false, maxMeetingMinutesUnmanaged: 15 }, 'physics')).toBeUndefined();
+	});
+});
+
+describe('the attendance list of a room', () => {
+	const daysOf = async (room: object, defaults?: object) =>
+		(await setup({ physics: { id: 12, ...room } }, defaults).managementService.getRoom('physics', TENANT))?.attendanceDays;
+
+	test('is on when the room has it on and the tenant keeps lists', async () => {
+		expect(await daysOf({ attendanceEnabled: true }, { attendanceDays: 180 })).toBe(180);
+		expect(await daysOf({ attendanceEnabled: 1 }, { attendanceDays: 1 })).toBe(1);
+	});
+
+	test('is off when either of the two is off or the management server does not know it', async () => {
+		expect(await daysOf({ attendanceEnabled: true }, { attendanceDays: null })).toBeUndefined();
+		expect(await daysOf({ attendanceEnabled: true })).toBeUndefined();
+		expect(await daysOf({ attendanceEnabled: false }, { attendanceDays: 180 })).toBeUndefined();
+		expect(await daysOf({ attendanceEnabled: 0 }, { attendanceDays: 180 })).toBeUndefined();
+		expect(await daysOf({}, {})).toBeUndefined();
+	});
+
+	test('is for managed rooms only', async () => {
+		const { enter, liveRooms } = setup({ physics: { id: 12, locked: false, attendanceEnabled: true } }, { lockedUnmanaged: false, attendanceDays: 180 });
+
+		await enter('physics');
+		await enter('anything');
+
+		expect(liveRooms.get(`${TENANT}/physics`)?.attendanceDays).toBe(180);
+		expect(liveRooms.get(`${TENANT}/physics`)?.reportAttendance).toBeDefined();
+		expect(liveRooms.get(`${TENANT}/anything`)?.attendanceDays).toBeUndefined();
+		expect(liveRooms.get(`${TENANT}/anything`)?.reportAttendance).toBeUndefined();
+	});
+
+	test('is reported with the id of the room; an older management server without the service keeps none', async () => {
+		const { managementService } = setup({});
+		const report = { sessionId: 'a', startedAt: 1, people: [] };
+		const create = mockServices['attendance-reports'].create;
+
+		create.mockResolvedValueOnce({ kept: true });
+		expect(await managementService.reportAttendance('12', report)).toBe(true);
+		expect(create).toHaveBeenCalledWith({ roomId: 12, ...report });
+
+		create.mockResolvedValueOnce({ kept: false });
+		expect(await managementService.reportAttendance('12', report)).toBe(false);
+
+		create.mockRejectedValueOnce(Object.assign(new Error('no service'), { name: 'NotFound' }));
+		expect(await managementService.reportAttendance('12', report)).toBe(false);
+
+		create.mockRejectedValueOnce(new Error('unreachable'));
+		await expect(managementService.reportAttendance('12', report)).rejects.toThrow('unreachable');
+	});
+
+	test('is not queued while the management server is away, so an old report never arrives after a newer one', async () => {
+		const { managementService } = setup({});
+		const create = mockServices['attendance-reports'].create;
+
+		create.mockClear();
+		mockSocket.connected = false;
+		await expect(managementService.reportAttendance('12', { sessionId: 'a', startedAt: 1, people: [] })).rejects.toThrow('not connected');
+		mockSocket.connected = true;
+		expect(create).not.toHaveBeenCalled();
 	});
 });

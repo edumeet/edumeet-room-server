@@ -19,6 +19,7 @@ import {
 	ManagedUserRole
 } from './common/types';
 import MediaService from './MediaService';
+import { AttendanceReport } from './Attendance';
 import { getConfig } from './Config';
 import {
 	addGroupUser,
@@ -53,6 +54,7 @@ const logger = new Logger('ManagementService');
 
 const BOT_PROVIDERS_TIMEOUT_MS = 5_000;
 const USER_GROUPS_TIMEOUT_MS = 5_000;
+const ATTENDANCE_REPORT_TIMEOUT_MS = 10_000;
 // The management server pages at 50 at most.
 const MANAGEMENT_PAGE = 50;
 
@@ -128,6 +130,7 @@ export default class ManagementService {
 
 	#meetingsService: FeathersService;
 	#meetingActivityService: FeathersService;
+	#attendanceReportsService: FeathersService;
 	#botVerifyService: FeathersService;
 	#botProvidersService: FeathersService;
 
@@ -173,6 +176,7 @@ export default class ManagementService {
 
 		this.#meetingsService = this.#client.service('meetings');
 		this.#meetingActivityService = this.#client.service('meeting-activity');
+		this.#attendanceReportsService = this.#client.service('attendance-reports');
 		this.#botVerifyService = this.#client.service('bot-verify');
 		this.#botProvidersService = this.#client.service('bot-providers');
 
@@ -354,6 +358,31 @@ export default class ManagementService {
 	}
 
 	@skipIfClosed
+	public async reportAttendance(roomId: number | string, report: AttendanceReport): Promise<boolean> {
+		logger.debug('reportAttendance() [roomId: %s, people: %s]', roomId, report.people.length);
+
+		const [ error ] = await this.ready;
+
+		if (error) throw error;
+		if (!this.#socket.connected) throw new Error('management server not connected');
+
+		try {
+			const { kept } = await timeoutPromise(
+				this.runAuthenticated(() => this.#attendanceReportsService.create({ roomId: Number(roomId), ...report })),
+				ATTENDANCE_REPORT_TIMEOUT_MS
+			);
+
+			return Boolean(kept);
+		} catch (err) {
+			if ((err as { name?: string })?.name !== 'NotFound') throw err;
+
+			logger.debug('reportAttendance() the management server takes no attendance reports');
+
+			return false;
+		}
+	}
+
+	@skipIfClosed
 	public async getRoom(name: string, tenantId: number): Promise<ManagedRoom | undefined> {
 		logger.debug('getRoom() [name: %s, tenantid: %s]', name, tenantId);
 
@@ -412,6 +441,7 @@ export default class ManagementService {
 			room.endToEndEncryption = fdata.endToEndEncryptionLock
 				? Boolean(fdata.endToEndEncryption)
 				: Boolean(room.endToEndEncryption ?? fdata.endToEndEncryption ?? config.defaultRoomSettings?.endToEndEncryption);
+			room.attendanceDays = room.attendanceEnabled && Number(fdata.attendanceDays) >= 1 ? Number(fdata.attendanceDays) : undefined;
 		} else {
 			// FALLBACK
 			// get roles with a virt adapter on mgmt side

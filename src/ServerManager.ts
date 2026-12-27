@@ -517,10 +517,12 @@ export default class ServerManager {
 					room.maxActiveVideos = managedRoom.maxActiveVideos;
 					room.locked = managedRoom.locked;
 					room.meetingsOnly = Boolean(managedRoom.meetingsOnly);
+					room.attendanceDays = managedRoom.attendanceDays;
 					if (managementService) {
 						room.validateMeetingToken = (meetingToken) => managementService.lookupMeetingToken(managedRoom.id, meetingToken);
 						room.loadGroupIds = (userId) => managementService.getUserGroupIds(userId);
 						room.reportMeetingActivity = (meetingToken) => managementService.reportMeetingActivity(managedRoom.id, meetingToken);
+						room.reportAttendance = (report) => managementService.reportAttendance(managedRoom.id, report);
 					}
 					if (managedRoom.maxFileSize)
 						room.maxFileSize = managedRoom.maxFileSize;
