@@ -168,6 +168,8 @@ export type ManagedRoom = {
 	meetingsOnly?: boolean;
 	endToEndEncryption?: boolean;
 	maxMeetingMinutesUnmanaged?: number;
+	attendanceEnabled?: boolean;
+	attendanceDays?: number;
 
 	// Video settings
 	videoCodec?: VideoCodec;
@@ -298,6 +300,7 @@ export type Default = {
 	tracker: string,
 	maxFileSize: string, // number,
 	maxMeetingMinutesUnmanaged: number | null | undefined,
+	attendanceDays: number | null | undefined,
 	background: string,
 	logo: string,
 	defaultRoleId: string, // number,

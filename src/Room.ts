@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import MediaService from './MediaService';
+import Attendance, { SendAttendanceReport } from './Attendance';
 import { createMediaMiddleware } from './middlewares/mediaMiddleware';
 import { Peer, PeerContext } from './Peer';
 import { randomUUID } from 'crypto';
@@ -156,6 +157,9 @@ export default class Room extends EventEmitter {
 	// eslint-disable-next-line no-unused-vars
 	public loadGroupIds?: (userId: string) => Promise<string[]> | undefined;
 	#meetingActivityTimer?: ReturnType<typeof setInterval>;
+	public attendanceDays?: number;
+	public reportAttendance?: SendAttendanceReport;
+	#attendance?: Attendance;
 	public timeLimitMinutes?: number;
 	public timeLimitEndsAt?: number;
 	#timeLimitTimer?: ReturnType<typeof setTimeout>;
@@ -324,6 +328,7 @@ export default class Room extends EventEmitter {
 
 		if (this.activeMeetingToken) this.sendMeetingActivity();
 		this.stopMeetingActivity();
+		this.#attendance?.end();
 
 		// Copies: a close that removes its item from the list it is in would skip the next item.
 		[ ...this.pendingPeers.items ].forEach((p) => p.close());
@@ -638,6 +643,7 @@ export default class Room extends EventEmitter {
 		this.pendingPeers.remove(peer);
 
 		if (this.peers.remove(peer)) this.notifyPeers('peerClosed', { peerId: peer.id }, peer);
+		this.#attendance?.leave(peer);
 		if (this.lobbyPeers.remove(peer)) this.notifyPeersWithPermission('lobby:peerClosed', { peerId: peer.id }, Permission.PROMOTE_PEER, peer);
 		if (this.empty) return this.close();
 
@@ -722,10 +728,24 @@ export default class Room extends EventEmitter {
 				reactionsEnabled: this.reactionsEnabled,
 				localRecordingEnabled: this.localRecordingEnabled,
 				endToEndEncryption: this.endToEndEncryption,
+				attendanceDays: this.keepsAttendanceOf(peer) ? this.attendanceDays : undefined,
 
 				settings: this.settings,
 			}
 		});
+	}
+
+	private keepsAttendanceOf(peer: Peer): boolean {
+		return Boolean(this.attendanceDays) && !peer.headless;
+	}
+
+	private trackAttendance(peer: Peer): void {
+		if (!this.reportAttendance || !this.keepsAttendanceOf(peer)) return;
+
+		if (!this.#attendance || this.#attendance.ended)
+			this.#attendance = new Attendance({ roomId: this.id, meetingToken: this.activeMeetingToken, send: this.reportAttendance });
+
+		this.#attendance.join(peer);
 	}
 
 	@skipIfClosed
@@ -803,6 +823,7 @@ export default class Room extends EventEmitter {
 
 		this.peers.add(peer);
 		this.liftTimeLimitFor(peer);
+		this.trackAttendance(peer);
 
 		// Everyone sees who moderates, so a change is announced to the others; the peer itself
 		// learns it from its own permissionAdded / permissionRemoved

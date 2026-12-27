@@ -14,6 +14,7 @@ export const roomBooleanKeys: ReadonlySet<string> = new Set([
 	'filesharingEnabled',
 	'localRecordingEnabled',
 	'meetingsOnly',
+	'attendanceEnabled',
 	'endToEndEncryption',
 	'simulcast',
 	'autoGainControl',
