@@ -304,6 +304,24 @@ describe('updateRoom() applies the flag live', () => {
 
 		expect(notifyPeers).toHaveBeenCalledWith('roomUpdate', expect.objectContaining({ meetingsOnly: true }));
 	});
+
+	it.each([ true, false ])('broadcasts every switch of the room: %s', (enabled) => {
+		const { room } = makeRoom();
+		const notifyPeers = jest.spyOn(room, 'notifyPeers').mockImplementation(() => undefined);
+		const switches = {
+			locked: enabled,
+			chatEnabled: enabled,
+			filesharingEnabled: enabled,
+			raiseHandEnabled: enabled,
+			reactionsEnabled: enabled,
+			localRecordingEnabled: enabled,
+			breakoutsEnabled: enabled,
+		};
+
+		updateRoom(room, { ...managed(true), ...switches });
+
+		expect(notifyPeers).toHaveBeenCalledWith('roomUpdate', expect.objectContaining(switches));
+	});
 });
 
 describe('meeting activity reported to management', () => {
