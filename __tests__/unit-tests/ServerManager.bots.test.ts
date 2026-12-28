@@ -509,7 +509,7 @@ describe('what a new room learns from its tenant', () => {
 		expect(getBotRecipients).toHaveBeenCalledWith(7, [ '1', '2' ]);
 	});
 
-	const limitOf = async (tenant: Record<string, unknown> | undefined): Promise<number> => {
+	const roomOf = async (tenant: Record<string, unknown> | undefined): Promise<Room> => {
 		const managementService = {
 			getTenantFromFqdn: jest.fn(async () => 7),
 			getTenant: jest.fn(async () => tenant),
@@ -534,8 +534,18 @@ describe('what a new room learns from its tenant', () => {
 
 		await room.roomReady;
 
-		return room.maxBotJobs;
+		return room;
 	};
+	const limitOf = async (tenant: Record<string, unknown> | undefined): Promise<number> => (await roomOf(tenant)).maxBotJobs;
+
+	test('whether user details are shown, only when the tenant says so', async () => {
+		expect((await roomOf({ id: 7, name: 't', hideUserDetails: false })).showsUserDetails).toBe(true);
+		expect((await roomOf({ id: 7, name: 't', hideUserDetails: 0 })).showsUserDetails).toBe(true);
+		expect((await roomOf({ id: 7, name: 't', hideUserDetails: true })).showsUserDetails).toBe(false);
+		expect((await roomOf({ id: 7, name: 't', hideUserDetails: 1 })).showsUserDetails).toBe(false);
+		expect((await roomOf({ id: 7, name: 't' })).showsUserDetails).toBe(false);
+		expect((await roomOf(undefined)).showsUserDetails).toBe(false);
+	});
 
 	test('how many bot jobs a room may run at the same time, a tenant may lower it', async () => {
 		expect(await limitOf({ id: 7, name: 't', maxBotJobsPerRoom: 5 })).toBe(5);

@@ -456,6 +456,7 @@ export default class ServerManager {
 				: config.defaultAllowedMediaNodeRegions;
 
 			if (typeof tenant?.locale === 'string' && tenant.locale) room.locale = tenant.locale;
+			room.showsUserDetails = [ false, 0 ].includes(tenant?.hideUserDetails as boolean | number);
 
 			const configBotJobs = config.maxBotJobsPerRoom;
 			const serverBotJobs = Number.isInteger(configBotJobs) && Number(configBotJobs) >= 1 && Number(configBotJobs) <= MAX_BOT_JOBS_LIMIT
@@ -523,6 +524,7 @@ export default class ServerManager {
 						room.loadGroupIds = (userId) => managementService.getUserGroupIds(userId);
 						room.reportMeetingActivity = (meetingToken) => managementService.reportMeetingActivity(managedRoom.id, meetingToken);
 						room.reportAttendance = (report) => managementService.reportAttendance(managedRoom.id, report);
+						room.loadAccounts = (userIds) => managementService.getAccounts(userIds);
 					}
 					if (managedRoom.maxFileSize)
 						room.maxFileSize = managedRoom.maxFileSize;

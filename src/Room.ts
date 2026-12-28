@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import MediaService from './MediaService';
 import Attendance, { SendAttendanceReport } from './Attendance';
+import SignedInPeers, { LoadAccounts } from './SignedInPeers';
 import { createMediaMiddleware } from './middlewares/mediaMiddleware';
 import { Peer, PeerContext } from './Peer';
 import { randomUUID } from 'crypto';
@@ -160,6 +161,9 @@ export default class Room extends EventEmitter {
 	public attendanceDays?: number;
 	public reportAttendance?: SendAttendanceReport;
 	#attendance?: Attendance;
+	public showsUserDetails = false;
+	public loadAccounts?: LoadAccounts;
+	public readonly signedInPeers = new SignedInPeers(this);
 	public timeLimitMinutes?: number;
 	public timeLimitEndsAt?: number;
 	#timeLimitTimer?: ReturnType<typeof setTimeout>;
@@ -329,6 +333,7 @@ export default class Room extends EventEmitter {
 		if (this.activeMeetingToken) this.sendMeetingActivity();
 		this.stopMeetingActivity();
 		this.#attendance?.end();
+		this.signedInPeers.close();
 
 		// Copies: a close that removes its item from the list it is in would skip the next item.
 		[ ...this.pendingPeers.items ].forEach((p) => p.close());
@@ -435,6 +440,8 @@ export default class Room extends EventEmitter {
 		logger.debug('addPeer() [id: %s]', peer.id);
 
 		peer.once('close', () => this.removePeer(peer));
+		peer.on('managedIdChanged', () => this.signedInPeers.changed());
+		peer.on('permissionsChanged', () => this.signedInPeers.changed());
 
 		if (this.holdsOtherWithId(peer)) {
 			logger.warn('addPeer() peerId already in the room [id: %s]', peer.id);
@@ -625,6 +632,7 @@ export default class Room extends EventEmitter {
 			}
 		});
 		roomStateSent(peer);
+		this.signedInPeers.reconnected(peer);
 
 		// A job may have changed state while the connection was away.
 		if (!peer.headless && this.botProviders.length > 0)
@@ -644,6 +652,7 @@ export default class Room extends EventEmitter {
 
 		if (this.peers.remove(peer)) this.notifyPeers('peerClosed', { peerId: peer.id }, peer);
 		this.#attendance?.leave(peer);
+		this.signedInPeers.changed();
 		if (this.lobbyPeers.remove(peer)) this.notifyPeersWithPermission('lobby:peerClosed', { peerId: peer.id }, Permission.PROMOTE_PEER, peer);
 		if (this.empty) return this.close();
 
@@ -758,6 +767,7 @@ export default class Room extends EventEmitter {
 		if (!this.managedId && !peer.headless) peer.permissions = lobbyPermissions(this);
 
 		this.lobbyPeers.add(peer);
+		this.signedInPeers.changed();
 		peer.pipeline.use(this.#lobbyPeerMiddleware);
 		peer.notify({ method: 'enteredLobby', data: { endToEndEncryption: this.endToEndEncryption } });
 
@@ -824,6 +834,7 @@ export default class Room extends EventEmitter {
 		this.peers.add(peer);
 		this.liftTimeLimitFor(peer);
 		this.trackAttendance(peer);
+		this.signedInPeers.changed();
 
 		// Everyone sees who moderates, so a change is announced to the others; the peer itself
 		// learns it from its own permissionAdded / permissionRemoved

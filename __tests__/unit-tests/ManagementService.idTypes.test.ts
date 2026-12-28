@@ -86,6 +86,7 @@ const setup = () => {
 		lobbyPeers: List<Peer>(),
 		participants: [ peer ],
 		permissionsRevision: 0,
+		signedInPeers: { changed: jest.fn() },
 		promotePeer: jest.fn(),
 		close: jest.fn(() => {
 			room.closed = true;
@@ -203,6 +204,23 @@ describe.each(databases)('management events with %s', (_name, id) => {
 
 		expect(room.owners).toEqual([]);
 		expect(room.userRoles).toEqual([]);
+	});
+
+	test('the accounts of signed-in people are read in pages and keyed by a string id', async () => {
+		const { managementService } = setup();
+		const userIds = Array.from({ length: 60 }, (_, i) => String(i + 1));
+
+		mockServices.users.find.mockClear();
+		mockServices.users.find.mockImplementation(async ({ query }) => ({
+			data: query.id.$in.map((userId: number) => ({ id: id(userId), name: `Account ${userId}`, tenantId: id(1), tenantAdmin: userId === 2, tenantOwner: false }))
+		}));
+
+		const accounts = await managementService.getAccounts([ ...userIds, 'x', '1' ]);
+
+		expect(mockServices.users.find.mock.calls.map(([ { query } ]) => query.id.$in.length)).toEqual([ 50, 10 ]);
+		expect([ ...accounts.keys() ]).toEqual(userIds);
+		expect(accounts.get('1')).toEqual({ name: 'Account 1', admin: false });
+		expect(accounts.get('2')).toEqual({ name: 'Account 2', admin: true });
 	});
 
 	test('a patched room is updated and gets its own default role, a room of another tenant is not', () => {
