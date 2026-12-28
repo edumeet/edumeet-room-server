@@ -20,6 +20,7 @@ import {
 } from './common/types';
 import MediaService from './MediaService';
 import { AttendanceReport } from './Attendance';
+import { Account, asAccounts } from './SignedInPeers';
 import { getConfig } from './Config';
 import {
 	addGroupUser,
@@ -54,6 +55,7 @@ const logger = new Logger('ManagementService');
 
 const BOT_PROVIDERS_TIMEOUT_MS = 5_000;
 const USER_GROUPS_TIMEOUT_MS = 5_000;
+const ACCOUNTS_TIMEOUT_MS = 5_000;
 const ATTENDANCE_REPORT_TIMEOUT_MS = 10_000;
 // The management server pages at 50 at most.
 const MANAGEMENT_PAGE = 50;
@@ -277,6 +279,26 @@ export default class ManagementService {
 		}
 
 		return recipients;
+	}
+
+	public async getAccounts(userIds: string[]): Promise<Map<string, Account>> {
+		const ids = asRecipientIds(userIds);
+		const accounts = new Map<string, Account>();
+		const [ error ] = await this.ready;
+
+		if (error) throw error;
+
+		for (let start = 0; start < ids.length; start += MANAGEMENT_PAGE) {
+			const page = ids.slice(start, start + MANAGEMENT_PAGE);
+			const found = await timeoutPromise(
+				this.runAuthenticated(() => this.#usersService.find({ query: { id: { $in: page }, $limit: page.length } })) as Promise<unknown>,
+				ACCOUNTS_TIMEOUT_MS
+			);
+
+			asAccounts(found).forEach((account, userId) => accounts.set(userId, account));
+		}
+
+		return accounts;
 	}
 
 	// The groups the user is a member of. A room gives its group roles to their members.

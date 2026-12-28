@@ -371,6 +371,7 @@ export const updateRoom = (room: Room, managedRoom: ManagedRoom): void => {
 
 export const addRoomOwner = (room: Room, roomOwner: ManagedRoomOwner): void => {
 	room.owners.push(roomOwner);
+	room.signedInPeers.changed();
 
 	// Every session of the user in the room is recomputed.
 	room.getPeersByManagedId(roomOwner.userId).forEach((peer) => updatePeerPermissions(room, peer));
@@ -380,6 +381,7 @@ export const removeRoomOwner = (room: Room, roomOwner: ManagedRoomOwner): void =
 	room.permissionsRevision++;
 
 	room.owners = room.owners.filter((o) => o.id !== roomOwner.id);
+	room.signedInPeers.changed();
 
 	// Every session of the user in the room is recomputed.
 	room.getPeersByManagedId(roomOwner.userId).forEach((peer) => updatePeerPermissions(room, peer));
@@ -483,6 +485,7 @@ export const removeUser = (room: Room, user: { id: number | string }): void => {
 	room.permissionsRevision++;
 	room.owners = owners;
 	room.userRoles = userRoles;
+	room.signedInPeers.changed();
 };
 
 export const removeRole = (room: Room, role: ManagedRole): void => {

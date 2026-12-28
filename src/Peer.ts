@@ -97,6 +97,7 @@ export declare interface Peer {
 	on(event: 'sessionIdChanged', listener: (sessionId: string) => void): this;
 	on(event: 'managedIdChanged', listener: (oldId?: string, newId?: string) => void): this;
 	on(event: 'moderatorChanged', listener: (moderator: boolean) => void): this;
+	on(event: 'permissionsChanged', listener: () => void): this;
 
 	on(event: 'lostRouter', listener: () => void): this;
 }
@@ -415,6 +416,7 @@ export class Peer extends EventEmitter {
 
 		if (added.includes(Permission.MODERATE_ROOM)) this.emit('moderatorChanged', true);
 		if (removed.includes(Permission.MODERATE_ROOM)) this.emit('moderatorChanged', false);
+		if (added.length > 0 || removed.length > 0) this.emit('permissionsChanged');
 
 		if (removed.length > 0) {
 			this.producers.forEach((p) => {
