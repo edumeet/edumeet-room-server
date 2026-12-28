@@ -361,6 +361,7 @@ export const updateRoom = (room: Room, managedRoom: ManagedRoom): void => {
 		chatEnabled: room.chatEnabled,
 		filesharingEnabled: room.filesharingEnabled,
 		raiseHandEnabled: room.raiseHandEnabled,
+		reactionsEnabled: room.reactionsEnabled,
 		localRecordingEnabled: room.localRecordingEnabled,
 		breakoutsEnabled: room.breakoutsEnabled,
 		maxActiveVideos: room.maxActiveVideos,
