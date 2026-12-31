@@ -43,3 +43,11 @@ id = "GHSA-ph72-6qx5-m2gq"
 # Drop this entry once jest moves to glob >= 15.0.5.
 ignoreUntil = 2027-03-31
 reason = "glob fix needs major 15, not yet accepted by jest 30; jest never sets includeChildMatches and only searches our own source tree; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-w4g8-mp59-hhc3"
+# glob does not ask a custom ignore object's childrenIgnored() for the literal
+# start of a pattern. Fixed only in glob 15.0.14. Same user as GHSA-ph72 above;
+# jest passes no ignore option to glob.
+ignoreUntil = 2027-03-31
+reason = "glob fix needs major 15, not yet accepted by jest 30; jest passes no ignore option to glob; never loaded at runtime."
