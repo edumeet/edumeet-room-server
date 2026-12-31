@@ -33,3 +33,13 @@ id = "GHSA-c859-jr93-m5j4"
 # only in minimatch 11.0.8. Same users as GHSA-g3hv above.
 ignoreUntil = 2027-03-02
 reason = "minimatch fix needs major 11, not yet accepted by nodemon or jest's glob 10; used only by dev and test tools matching our own patterns; never loaded at runtime."
+
+[[IgnoredVulns]]
+id = "GHSA-ph72-6qx5-m2gq"
+# glob includeChildMatches:false builds its ignore pattern from an unescaped
+# directory name. Fixed only in glob 15.0.5. glob 10.5.0 comes from jest 30
+# (jest-config, jest-runtime, @jest/reporters), which asks for ^10.5.0, never
+# sets includeChildMatches and only searches our own source tree.
+# Drop this entry once jest moves to glob >= 15.0.5.
+ignoreUntil = 2027-03-31
+reason = "glob fix needs major 15, not yet accepted by jest 30; jest never sets includeChildMatches and only searches our own source tree; never loaded at runtime."
